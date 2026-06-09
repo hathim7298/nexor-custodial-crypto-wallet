@@ -1,0 +1,1 @@
+ALTER TABLE `wallet_balances` ADD CONSTRAINT `idx_wallet_balances_user_chain` UNIQUE(`userId`,`chainId`);

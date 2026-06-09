@@ -1,0 +1,708 @@
+import { useState, useEffect } from "react";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { trpc } from "@/lib/trpc";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import {
+  Lock,
+  Plus,
+  Download,
+  Unlock,
+  LogOut,
+  Settings,
+  Loader2,
+  Wallet,
+  BarChart3,
+  Bell,
+  Key,
+  Copy,
+  QrCode,
+  Send,
+  Fingerprint,
+  ArrowLeft,
+} from "lucide-react";
+import { useLocation } from "wouter";
+import { toast } from "sonner";
+import { getLoginUrl } from "@/const";
+import {
+  generateMnemonic,
+  validateMnemonic,
+  encryptMnemonic,
+  decryptMnemonic,
+  saveEncryptedWallet,
+  getEncryptedWallet,
+  hasStoredWallet,
+  clearWallet,
+  deriveAddresses,
+  DerivedAddress,
+} from "@/lib/wallet";
+import {
+  isBiometricEnabled,
+  getPasswordWithBiometrics,
+  isNativePlatform,
+} from "@/lib/biometrics";
+import { CHAIN_REGISTRY } from "@/lib/chainRegistry";
+import ComplianceModal from "@/components/ComplianceModal";
+import QRCodeModal from "@/components/QRCodeModal";
+import SendModal from "@/components/SendModal";
+import SeedBackupModal from "@/components/SeedBackupModal";
+import NotificationBell from "@/components/NotificationBell";
+import PortfolioOverview from "@/components/PortfolioOverview";
+import TradingPanel from "@/components/TradingPanel";
+import TransactionHistory from "@/components/TransactionHistory";
+import AccountSettings from "@/components/AccountSettings";
+import WalletCreationModal from "@/components/WalletCreationModal";
+
+type WalletState = "locked" | "unlocked" | "none";
+
+export default function Dashboard() {
+  const { user, isAuthenticated, loading, logout } = useAuth();
+  const [, navigate] = useLocation();
+
+  const [walletState, setWalletState] = useState<WalletState>("none");
+  const [addresses, setAddresses] = useState<DerivedAddress[]>([]);
+  const [mnemonic, setMnemonic] = useState("");
+  const [password, setPassword] = useState("");
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [activeTab, setActiveTab] = useState("portfolio");
+
+  // Modals
+  const [showCreate, setShowCreate] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [showUnlock, setShowUnlock] = useState(false);
+  const [showQR, setShowQR] = useState<{ address: string; chain: string } | null>(null);
+  const [showSend, setShowSend] = useState<{ chain: string } | null>(null);
+  const [showSeedBackup, setShowSeedBackup] = useState(false);
+  const [showWalletCreation, setShowWalletCreation] = useState(false);
+  const [walletCreationCompleted, setWalletCreationCompleted] = useState(false);
+
+  // Create wallet state
+  const [newMnemonic, setNewMnemonic] = useState("");
+  const [wordCount, setWordCount] = useState<12 | 24>(12);
+  const [createPassword, setCreatePassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+
+  // Import wallet state
+  const [importMnemonic, setImportMnemonic] = useState("");
+  const [importPassword, setImportPassword] = useState("");
+
+  // Compliance check
+  const complianceQuery = trpc.compliance.getStatus.useQuery(undefined, {
+    enabled: isAuthenticated,
+  });
+
+  // KYC check
+  const kycQuery = trpc.kyc.getStatus.useQuery(undefined, {
+    enabled: isAuthenticated,
+  });
+
+  // Redirect to KYC if not approved
+  useEffect(() => {
+    if (!loading && isAuthenticated && kycQuery.data) {
+      const status = kycQuery.data.kycStatus;
+      if (status !== "approved" && user?.role !== "admin") {
+        navigate("/kyc");
+      }
+    }
+  }, [loading, isAuthenticated, kycQuery.data, user]);
+
+  useEffect(() => {
+    if (hasStoredWallet()) {
+      setWalletState("locked");
+    }
+  }, []);
+
+  // Show wallet creation modal on first login if not completed
+  useEffect(() => {
+    if (isAuthenticated && user?.id && !walletCreationCompleted && !showWalletCreation) {
+      const completed = localStorage.getItem(`wallet_creation_${user.id}`);
+      if (!completed) {
+        setShowWalletCreation(true);
+      } else {
+        setWalletCreationCompleted(true);
+      }
+    }
+  }, [isAuthenticated, user?.id, walletCreationCompleted, showWalletCreation]);
+
+  // Redirect if not authenticated
+  useEffect(() => {
+    if (!loading && !isAuthenticated) {
+      window.location.href = getLoginUrl("/dashboard");
+    }
+  }, [loading, isAuthenticated]);
+
+  async function handleCreateWallet() {
+    if (createPassword.length < 8) {
+      toast.error("Password must be at least 8 characters");
+      return;
+    }
+    if (createPassword !== confirmPassword) {
+      toast.error("Passwords do not match");
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const encrypted = await encryptMnemonic(newMnemonic, createPassword);
+      saveEncryptedWallet(encrypted, "My Wallet");
+      const derived = await deriveAddresses(newMnemonic);
+      setAddresses(derived);
+      setMnemonic(newMnemonic);
+      setWalletState("unlocked");
+      setShowCreate(false);
+      toast.success("Wallet created successfully!");
+    } catch (e: any) {
+      toast.error("Failed to create wallet: " + e.message);
+    } finally {
+      setIsProcessing(false);
+    }
+  }
+
+  async function handleImportWallet() {
+    if (!validateMnemonic(importMnemonic.trim())) {
+      toast.error("Invalid mnemonic phrase");
+      return;
+    }
+    if (importPassword.length < 8) {
+      toast.error("Password must be at least 8 characters");
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const encrypted = await encryptMnemonic(importMnemonic.trim(), importPassword);
+      saveEncryptedWallet(encrypted, "Imported Wallet");
+      const derived = await deriveAddresses(importMnemonic.trim());
+      setAddresses(derived);
+      setMnemonic(importMnemonic.trim());
+      setWalletState("unlocked");
+      setShowImport(false);
+      toast.success("Wallet imported successfully!");
+    } catch (e: any) {
+      toast.error("Failed to import wallet: " + e.message);
+    } finally {
+      setIsProcessing(false);
+    }
+  }
+
+  async function handleUnlock() {
+    const encrypted = getEncryptedWallet();
+    if (!encrypted) {
+      toast.error("No wallet found");
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const decrypted = await decryptMnemonic(encrypted, password);
+      const derived = await deriveAddresses(decrypted);
+      setAddresses(derived);
+      setMnemonic(decrypted);
+      setWalletState("unlocked");
+      setShowUnlock(false);
+      setPassword("");
+      toast.success("Wallet unlocked!");
+    } catch (e: any) {
+      toast.error("Incorrect password");
+    } finally {
+      setIsProcessing(false);
+    }
+  }
+
+  function handleLock() {
+    setAddresses([]);
+    setMnemonic("");
+    setWalletState("locked");
+    toast.info("Wallet locked");
+  }
+
+  function handleDeleteWallet() {
+    clearWallet();
+    setAddresses([]);
+    setMnemonic("");
+    setWalletState("none");
+    toast.success("Wallet deleted from this device");
+  }
+
+  function copyAddress(address: string) {
+    navigator.clipboard.writeText(address);
+    toast.success("Address copied!");
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0f] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-neon-cyan" />
+      </div>
+    );
+  }
+
+  const isBlocked = complianceQuery.data?.complianceStatus === "blocked";
+
+  return (
+    <div className="min-h-screen bg-[#0a0a0f] relative">
+      {/* Compliance modal - non-dismissible */}
+      {isBlocked && <ComplianceModal />}
+
+      {/* Background effects */}
+      <div className="absolute inset-0 pointer-events-none">
+        <div className="absolute top-0 right-0 w-96 h-96 bg-neon-cyan/3 rounded-full blur-[120px]" />
+        <div className="absolute bottom-0 left-0 w-96 h-96 bg-neon-purple/3 rounded-full blur-[120px]" />
+      </div>
+
+      {/* Header */}
+      <header className="relative z-10 border-b border-border/30 bg-[#0a0a0f]/80 backdrop-blur-xl sticky top-0">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <img
+              src="/manus-storage/nexor-logo_379520e7.png"
+              alt="Nexor Wallet"
+              className="w-8 h-8 rounded-lg object-contain"
+            />
+            <span className="text-xl font-bold gradient-text">Nexor Wallet</span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigate("/markets")}
+              className="text-neon-green hover:text-neon-green/80 text-xs sm:text-sm"
+            >
+              <BarChart3 className="w-4 h-4 mr-1" /> Markets
+            </Button>
+            {user?.role === "admin" && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => navigate("/admin/balances")}
+                  className="text-neon-cyan hover:text-neon-cyan/80 text-xs sm:text-sm"
+                >
+                  <Wallet className="w-4 h-4 mr-1" /> Balances
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => navigate("/admin/kyc")}
+                  className="text-neon-green hover:text-neon-green/80 text-xs sm:text-sm"
+                >
+                  KYC
+                </Button>
+              </>
+            )}
+            <NotificationBell />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigate("/settings")}
+              className="text-gray-400 hover:text-white text-xs sm:text-sm"
+            >
+              <Settings className="w-4 h-4 mr-1" /> Settings
+            </Button>
+            {walletState === "unlocked" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleLock}
+                className="text-muted-foreground hover:text-foreground text-xs sm:text-sm"
+              >
+                <Lock className="w-4 h-4 mr-1" /> Lock
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                logout();
+                navigate("/");
+              }}
+              className="text-muted-foreground hover:text-foreground text-xs sm:text-sm"
+            >
+              <LogOut className="w-4 h-4 mr-1" /> Logout
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main content */}
+      <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-8">
+        {walletState === "none" && (
+          <div className="flex flex-col items-center justify-center min-h-[60vh] gap-6">
+            <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-neon-cyan/20 to-neon-purple/20 border border-border/50 flex items-center justify-center">
+              <Wallet className="w-10 h-10 text-neon-cyan" />
+            </div>
+            <h2 className="text-2xl font-bold text-foreground">No Wallet Found</h2>
+            <p className="text-muted-foreground text-center max-w-md">
+              Create a new HD wallet or import an existing one using your seed phrase.
+            </p>
+            <div className="flex gap-4 flex-wrap justify-center">
+              <Button
+                onClick={() => {
+                  const m = generateMnemonic(wordCount as 12 | 24);
+                  setNewMnemonic(m);
+                  setShowCreate(true);
+                }}
+                className="bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90 glow-cyan"
+              >
+                <Plus className="w-4 h-4 mr-2" /> Create Wallet
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setShowImport(true)}
+                className="border-border/50 text-foreground hover:bg-secondary/50"
+              >
+                <Download className="w-4 h-4 mr-2" /> Import Wallet
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {walletState === "locked" && (
+          <div className="flex flex-col items-center justify-center min-h-[60vh] gap-6">
+            <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-neon-cyan/20 to-neon-purple/20 border border-border/50 flex items-center justify-center">
+              <Lock className="w-10 h-10 text-neon-cyan" />
+            </div>
+            <h2 className="text-2xl font-bold text-foreground">Wallet Locked</h2>
+            <p className="text-muted-foreground">Enter your password to unlock your wallet.</p>
+            <div className="w-full max-w-sm space-y-4">
+              <input
+                type="password"
+                placeholder="Enter password..."
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleUnlock()}
+                className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50"
+              />
+              <Button
+                onClick={handleUnlock}
+                disabled={isProcessing || !password}
+                className="w-full bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90"
+              >
+                {isProcessing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <Unlock className="w-4 h-4 mr-2" /> Unlock
+                  </>
+                )}
+              </Button>
+              {isNativePlatform() && isBiometricEnabled() && (
+                <Button
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      setIsProcessing(true);
+                      const storedPw = await getPasswordWithBiometrics();
+                      if (!storedPw) {
+                        toast.error("Biometric authentication cancelled");
+                        return;
+                      }
+                      const encrypted = getEncryptedWallet();
+                      if (!encrypted) return;
+                      const decrypted = await decryptMnemonic(encrypted, storedPw);
+                      const addrs = await deriveAddresses(decrypted);
+                      setAddresses(addrs);
+                      setMnemonic(decrypted);
+                      setWalletState("unlocked");
+                      toast.success("Wallet unlocked with biometrics!");
+                    } catch {
+                      toast.error("Biometric unlock failed. Please use password.");
+                    } finally {
+                      setIsProcessing(false);
+                    }
+                  }}
+                  className="w-full border-neon-purple/30 text-neon-purple hover:bg-neon-purple/10"
+                >
+                  <Fingerprint className="w-4 h-4 mr-2" /> Unlock with Biometrics
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleDeleteWallet}
+                className="w-full text-destructive hover:text-destructive/80"
+              >
+                Delete wallet from this device
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {walletState === "unlocked" && (
+          <div className="space-y-8">
+            {/* Dashboard Tabs */}
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+              <TabsList className="grid w-full grid-cols-4 bg-secondary/20 border border-border/30 p-1">
+                <TabsTrigger value="portfolio" className="text-xs sm:text-sm">
+                  Portfolio
+                </TabsTrigger>
+                <TabsTrigger value="trading" className="text-xs sm:text-sm">
+                  Trading
+                </TabsTrigger>
+                <TabsTrigger value="history" className="text-xs sm:text-sm">
+                  History
+                </TabsTrigger>
+                <TabsTrigger value="addresses" className="text-xs sm:text-sm">
+                  Addresses
+                </TabsTrigger>
+              </TabsList>
+
+              {/* Portfolio Tab */}
+              <TabsContent value="portfolio" className="space-y-6">
+                <PortfolioOverview />
+              </TabsContent>
+
+              {/* Trading Tab */}
+              <TabsContent value="trading" className="space-y-6">
+                <TradingPanel />
+              </TabsContent>
+
+              {/* History Tab */}
+              <TabsContent value="history" className="space-y-6">
+                <TransactionHistory />
+              </TabsContent>
+
+              {/* Addresses Tab */}
+              <TabsContent value="addresses" className="space-y-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-xl font-bold text-foreground">My Addresses</h2>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowSeedBackup(true)}
+                    className="border-border/50 text-muted-foreground hover:text-foreground"
+                  >
+                    <Key className="w-4 h-4 mr-1" /> Backup Seed
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {addresses.map((item) => (
+                    <Card
+                      key={item.chain.id}
+                      className="bg-card/60 backdrop-blur border-border/30 hover:border-border/60 transition-all duration-200"
+                    >
+                      <CardContent className="p-4">
+                        <div className="flex items-center justify-between mb-3">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold"
+                              style={{
+                                backgroundColor: item.chain.color + "20",
+                                color: item.chain.color,
+                              }}
+                            >
+                              {item.chain.icon}
+                            </span>
+                            <div>
+                              <p className="text-sm font-semibold text-foreground">
+                                {item.chain.name}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                {item.chain.symbol}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="bg-secondary/30 rounded-lg p-2 mb-3">
+                          <p className="text-xs font-mono text-muted-foreground break-all">
+                            {item.address}
+                          </p>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => copyAddress(item.address)}
+                            className="text-neon-cyan hover:text-neon-cyan/80 flex-1 text-xs"
+                          >
+                            <Copy className="w-3.5 h-3.5 mr-1" /> Copy
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              setShowQR({
+                                address: item.address,
+                                chain: item.chain.name,
+                              })
+                            }
+                            className="text-neon-green hover:text-neon-green/80 flex-1 text-xs"
+                          >
+                            <QrCode className="w-3.5 h-3.5 mr-1" /> Receive
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setShowSend({ chain: item.chain.id })}
+                            className="text-neon-purple hover:text-neon-purple/80 flex-1 text-xs"
+                          >
+                            <Send className="w-3.5 h-3.5 mr-1" /> Send
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              </TabsContent>
+            </Tabs>
+          </div>
+        )}
+      </main>
+
+      {/* Create Wallet Dialog */}
+      <Dialog open={showCreate} onOpenChange={setShowCreate}>
+        <DialogContent className="bg-card border-border/50 max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-foreground">Create New Wallet</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              Your seed phrase is generated locally. Write it down and store it safely.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex gap-2 mb-2">
+              <Button
+                size="sm"
+                variant={wordCount === 12 ? "default" : "outline"}
+                onClick={() => {
+                  setWordCount(12);
+                  setNewMnemonic(generateMnemonic(12));
+                }}
+                className={wordCount === 12 ? "bg-neon-cyan/20 text-neon-cyan border-neon-cyan/30" : ""}
+              >
+                12 Words
+              </Button>
+              <Button
+                size="sm"
+                variant={wordCount === 24 ? "default" : "outline"}
+                onClick={() => {
+                  setWordCount(24);
+                  setNewMnemonic(generateMnemonic(24));
+                }}
+                className={wordCount === 24 ? "bg-neon-cyan/20 text-neon-cyan border-neon-cyan/30" : ""}
+              >
+                24 Words
+              </Button>
+            </div>
+            <div className="bg-secondary/30 rounded-lg p-4 border border-border/20 max-h-32 overflow-y-auto">
+              <p className="text-sm font-mono text-foreground whitespace-pre-wrap break-words">
+                {newMnemonic}
+              </p>
+            </div>
+            <input
+              type="password"
+              placeholder="Create a strong password..."
+              value={createPassword}
+              onChange={(e) => setCreatePassword(e.target.value)}
+              className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50"
+            />
+            <input
+              type="password"
+              placeholder="Confirm password..."
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50"
+            />
+            <Button
+              onClick={handleCreateWallet}
+              disabled={isProcessing}
+              className="w-full bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90"
+            >
+              {isProcessing ? (
+                <Loader2 className="w-4 h-4 animate-spin mr-2" />
+              ) : (
+                <Plus className="w-4 h-4 mr-2" />
+              )}
+              Create Wallet
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Import Wallet Dialog */}
+      <Dialog open={showImport} onOpenChange={setShowImport}>
+        <DialogContent className="bg-card border-border/50 max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-foreground">Import Wallet</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              Enter your 12 or 24-word seed phrase to import your wallet.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <textarea
+              placeholder="Enter your seed phrase (space-separated)..."
+              value={importMnemonic}
+              onChange={(e) => setImportMnemonic(e.target.value)}
+              className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50 min-h-24 resize-none"
+            />
+            <input
+              type="password"
+              placeholder="Create a password..."
+              value={importPassword}
+              onChange={(e) => setImportPassword(e.target.value)}
+              className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50"
+            />
+            <Button
+              onClick={handleImportWallet}
+              disabled={isProcessing}
+              className="w-full bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90"
+            >
+              {isProcessing ? (
+                <Loader2 className="w-4 h-4 animate-spin mr-2" />
+              ) : (
+                <Download className="w-4 h-4 mr-2" />
+              )}
+              Import Wallet
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* QR Code Modal */}
+      {showQR && (
+        <QRCodeModal
+          address={showQR.address}
+          chain={showQR.chain}
+          onClose={() => setShowQR(null)}
+        />
+      )}
+
+      {/* Send Modal */}
+      {showSend && (
+        <SendModal
+          chainId={showSend.chain}
+          onClose={() => setShowSend(null)}
+        />
+      )}
+
+      {/* Seed Backup Modal */}
+      {showSeedBackup && (
+        <SeedBackupModal
+          mnemonic={mnemonic}
+          onClose={() => setShowSeedBackup(false)}
+        />
+      )}
+
+      {/* Wallet Creation Modal */}
+      <WalletCreationModal
+        isOpen={showWalletCreation}
+        onClose={(completed) => {
+          if (completed && user?.id) {
+            localStorage.setItem(`wallet_creation_${user.id}`, "true");
+            setWalletCreationCompleted(true);
+          }
+          setShowWalletCreation(false);
+        }}
+        userId={user?.id || 0}
+      />
+    </div>
+  );
+}

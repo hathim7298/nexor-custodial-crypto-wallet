@@ -1,0 +1,595 @@
+import { eq, and, gt, sql, desc } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/mysql2";
+import { InsertUser, users, inviteCodes, InsertInviteCode, walletBalances, balanceTransactions, kycSubmissions, InsertKycSubmission, trades, InsertTrade, notifications, InsertNotification, deviceTokens, InsertDeviceToken } from "../drizzle/schema";
+import { ENV } from './_core/env';
+
+let _db: ReturnType<typeof drizzle> | null = null;
+
+export async function getDb() {
+  if (!_db && process.env.DATABASE_URL) {
+    try {
+      _db = drizzle(process.env.DATABASE_URL);
+    } catch (error) {
+      console.warn("[Database] Failed to connect:", error);
+      _db = null;
+    }
+  }
+  return _db;
+}
+
+export async function upsertUser(user: InsertUser) {
+  if (!user.openId) {
+    throw new Error("User openId is required for upsert");
+  }
+
+  const db = await getDb();
+  if (!db) {
+    console.warn("[Database] Cannot upsert user: database not available");
+    return undefined;
+  }
+
+  try {
+    const values: InsertUser = {
+      openId: user.openId,
+    };
+    const updateSet: Record<string, unknown> = {};
+
+    const textFields = ["name", "email", "loginMethod"] as const;
+    type TextField = (typeof textFields)[number];
+
+    const assignNullable = (field: TextField) => {
+      const value = user[field];
+      if (value === undefined) return;
+      const normalized = value ?? null;
+      values[field] = normalized;
+      updateSet[field] = normalized;
+    };
+
+    textFields.forEach(assignNullable);
+
+    if (user.lastSignedIn !== undefined) {
+      values.lastSignedIn = user.lastSignedIn;
+      updateSet.lastSignedIn = user.lastSignedIn;
+    }
+    if (user.role !== undefined) {
+      values.role = user.role;
+      updateSet.role = user.role;
+    } else if (user.openId === ENV.ownerOpenId) {
+      values.role = 'admin';
+      updateSet.role = 'admin';
+    }
+
+    if (!values.lastSignedIn) {
+      values.lastSignedIn = new Date();
+    }
+
+    if (Object.keys(updateSet).length === 0) {
+      updateSet.lastSignedIn = new Date();
+    }
+
+    await db.insert(users).values(values).onDuplicateKeyUpdate({
+      set: updateSet,
+    });
+
+    // Return the user object
+    return await getUserByOpenId(user.openId);
+  } catch (error) {
+    console.error("[Database] Failed to upsert user:", error);
+    throw error;
+  }
+}
+
+export async function getUserByOpenId(openId: string) {
+  const db = await getDb();
+  if (!db) {
+    console.warn("[Database] Cannot get user: database not available");
+    return undefined;
+  }
+
+  const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+// ===== Invite Code Helpers =====
+
+export async function createInviteCode(data: InsertInviteCode) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.insert(inviteCodes).values(data);
+  return data;
+}
+
+export async function getInviteCodeByCode(code: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(inviteCodes).where(eq(inviteCodes.code, code)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function validateInviteCode(code: string): Promise<{ valid: boolean; reason?: string }> {
+  const invite = await getInviteCodeByCode(code);
+  if (!invite) return { valid: false, reason: "Code not found" };
+  if (!invite.active) return { valid: false, reason: "Code has been deactivated" };
+  if (invite.usesLeft <= 0) return { valid: false, reason: "Code has no uses remaining" };
+  if (invite.expiresAt && new Date(invite.expiresAt) < new Date()) {
+    return { valid: false, reason: "Code has expired" };
+  }
+  return { valid: true };
+}
+
+export async function consumeInviteCode(code: string, userId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  await db.update(inviteCodes)
+    .set({
+      usesLeft: sql`${inviteCodes.usesLeft} - 1`,
+      usedBy: userId,
+      usedAt: new Date(),
+      isUsed: sql`CASE WHEN ${inviteCodes.usesLeft} - 1 <= 0 THEN true ELSE ${inviteCodes.isUsed} END`,
+    })
+    .where(eq(inviteCodes.code, code));
+}
+
+export async function deactivateInviteCode(code: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(inviteCodes).set({ active: false }).where(eq(inviteCodes.code, code));
+}
+
+export async function getAllInviteCodes() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(inviteCodes).orderBy(sql`${inviteCodes.createdAt} DESC`);
+}
+
+// ===== Tax Compliance Helpers =====
+
+export async function getUserComplianceStatus(userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select({
+    taxStatus: users.taxStatus,
+    taxAmount: users.taxAmount,
+    taxCustodialAddress: users.taxCustodialAddress,
+    taxHash: users.taxHash,
+    complianceStatus: users.complianceStatus,
+  }).from(users).where(eq(users.id, userId)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function submitTaxHash(userId: number, hash: string): Promise<{ success: boolean; error?: string; code?: number }> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const user = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!user.length) return { success: false, error: "User not found", code: 404 };
+
+  const currentUser = user[0];
+
+  // State machine: only allow submission if status is "pending"
+  if (currentUser.taxStatus === "submitted") {
+    return { success: false, error: "Hash already submitted. Cannot resubmit.", code: 409 };
+  }
+  if (currentUser.taxStatus === "settled") {
+    return { success: false, error: "Compliance already settled.", code: 409 };
+  }
+
+  await db.update(users).set({
+    taxHash: hash,
+    taxStatus: "submitted",
+  }).where(eq(users.id, userId));
+
+  return { success: true };
+}
+
+export async function isUserBlocked(userId: number): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const result = await db.select({ complianceStatus: users.complianceStatus })
+    .from(users).where(eq(users.id, userId)).limit(1);
+  return result.length > 0 && result[0].complianceStatus === "blocked";
+}
+
+export async function blockUser(userId: number, reason: string): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(users)
+    .set({ complianceStatus: "blocked" })
+    .where(eq(users.id, userId));
+}
+
+export async function unblockUser(userId: number): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(users)
+    .set({ complianceStatus: "cleared" })
+    .where(eq(users.id, userId));
+}
+
+// ===== Balance Management Helpers =====
+
+export async function getUserBalances(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(walletBalances).where(eq(walletBalances.userId, userId));
+}
+
+export async function addBalance(
+  userId: number,
+  chainId: string,
+  symbol: string,
+  amount: string,
+  note: string | null,
+  adminOpenId: string
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  // Check if balance record exists for this user+chain
+  const existing = await db.select().from(walletBalances)
+    .where(and(eq(walletBalances.userId, userId), eq(walletBalances.chainId, chainId)))
+    .limit(1);
+
+  if (existing.length > 0) {
+    // Update existing balance
+    const currentBalance = parseFloat(existing[0].balance);
+    const newBalance = (currentBalance + parseFloat(amount)).toString();
+    await db.update(walletBalances)
+      .set({ balance: newBalance })
+      .where(and(eq(walletBalances.userId, userId), eq(walletBalances.chainId, chainId)));
+  } else {
+    // Create new balance record
+    await db.insert(walletBalances).values({
+      userId,
+      chainId,
+      symbol,
+      balance: amount,
+    });
+  }
+
+  // Record the transaction
+  await db.insert(balanceTransactions).values({
+    userId,
+    chainId,
+    symbol,
+    amount,
+    type: "credit",
+    note,
+    createdBy: adminOpenId,
+  });
+}
+
+export async function debitBalance(
+  userId: number,
+  chainId: string,
+  symbol: string,
+  amount: string,
+  note: string | null,
+  adminOpenId: string
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const existing = await db.select().from(walletBalances)
+    .where(and(eq(walletBalances.userId, userId), eq(walletBalances.chainId, chainId)))
+    .limit(1);
+
+  if (!existing.length) throw new Error("No balance record found for this chain");
+
+  const currentBalance = parseFloat(existing[0].balance);
+  const debitAmount = parseFloat(amount);
+  if (debitAmount > currentBalance) throw new Error("Insufficient balance");
+
+  const newBalance = (currentBalance - debitAmount).toString();
+  await db.update(walletBalances)
+    .set({ balance: newBalance })
+    .where(and(eq(walletBalances.userId, userId), eq(walletBalances.chainId, chainId)));
+
+  await db.insert(balanceTransactions).values({
+    userId,
+    chainId,
+    symbol,
+    amount,
+    type: "debit",
+    note,
+    createdBy: adminOpenId,
+  });
+}
+
+export async function getBalanceTransactions(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(balanceTransactions)
+    .where(eq(balanceTransactions.userId, userId))
+    .orderBy(desc(balanceTransactions.createdAt));
+}
+
+export async function getAllUsers() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    id: users.id,
+    openId: users.openId,
+    name: users.name,
+    email: users.email,
+    role: users.role,
+    createdAt: users.createdAt,
+  }).from(users).orderBy(desc(users.createdAt));
+}
+
+export async function getAllBalancesWithUsers() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    balanceId: walletBalances.id,
+    userId: walletBalances.userId,
+    chainId: walletBalances.chainId,
+    symbol: walletBalances.symbol,
+    balance: walletBalances.balance,
+    userName: users.name,
+    userEmail: users.email,
+  })
+    .from(walletBalances)
+    .innerJoin(users, eq(walletBalances.userId, users.id));
+}
+
+// ===== KYC Helpers =====
+
+export async function submitKyc(data: InsertKycSubmission) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  await db.insert(kycSubmissions).values(data);
+
+  // Update user's KYC status to pending
+  await db.update(users)
+    .set({ kycStatus: "pending" })
+    .where(eq(users.id, data.userId));
+}
+
+export async function getUserKyc(userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(kycSubmissions)
+    .where(eq(kycSubmissions.userId, userId))
+    .orderBy(desc(kycSubmissions.submittedAt))
+    .limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function getUserKycStatus(userId: number): Promise<string> {
+  const db = await getDb();
+  if (!db) return "none";
+  const result = await db.select({ kycStatus: users.kycStatus })
+    .from(users).where(eq(users.id, userId)).limit(1);
+  return result.length > 0 ? (result[0].kycStatus || "none") : "none";
+}
+
+export async function getAllKycSubmissions() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    id: kycSubmissions.id,
+    userId: kycSubmissions.userId,
+    fullName: kycSubmissions.fullName,
+    dateOfBirth: kycSubmissions.dateOfBirth,
+    country: kycSubmissions.country,
+    address: kycSubmissions.address,
+    phone: kycSubmissions.phone,
+    idType: kycSubmissions.idType,
+    idNumber: kycSubmissions.idNumber,
+    status: kycSubmissions.status,
+    rejectionReason: kycSubmissions.rejectionReason,
+    submittedAt: kycSubmissions.submittedAt,
+    reviewedAt: kycSubmissions.reviewedAt,
+    userName: users.name,
+    userEmail: users.email,
+  })
+    .from(kycSubmissions)
+    .innerJoin(users, eq(kycSubmissions.userId, users.id))
+    .orderBy(desc(kycSubmissions.submittedAt));
+}
+
+export async function approveKyc(submissionId: number, reviewerOpenId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const submission = await db.select().from(kycSubmissions)
+    .where(eq(kycSubmissions.id, submissionId)).limit(1);
+  if (!submission.length) throw new Error("Submission not found");
+
+  await db.update(kycSubmissions).set({
+    status: "approved",
+    reviewedAt: new Date(),
+    reviewedBy: reviewerOpenId,
+  }).where(eq(kycSubmissions.id, submissionId));
+
+  await db.update(users).set({ kycStatus: "approved" })
+    .where(eq(users.id, submission[0].userId));
+}
+
+export async function rejectKyc(submissionId: number, reviewerOpenId: string, reason: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const submission = await db.select().from(kycSubmissions)
+    .where(eq(kycSubmissions.id, submissionId)).limit(1);
+  if (!submission.length) throw new Error("Submission not found");
+
+  await db.update(kycSubmissions).set({
+    status: "rejected",
+    rejectionReason: reason,
+    reviewedAt: new Date(),
+    reviewedBy: reviewerOpenId,
+  }).where(eq(kycSubmissions.id, submissionId));
+
+  await db.update(users).set({ kycStatus: "rejected" })
+    .where(eq(users.id, submission[0].userId));
+}
+
+// ===== Trading Helpers =====
+
+export async function executeTrade(data: InsertTrade) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.insert(trades).values(data);
+}
+
+export async function getUserTrades(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(trades)
+    .where(eq(trades.userId, userId))
+    .orderBy(desc(trades.createdAt));
+}
+
+// ─── Notification Helpers ──────────────────────────────────────────────────
+
+export async function createNotification(data: {
+  userId: number;
+  title: string;
+  message: string;
+  type?: "info" | "success" | "warning" | "error" | "trade" | "kyc" | "system";
+  link?: string | null;
+}) {
+  const db = await getDb();
+  if (!db) return;
+  await db.insert(notifications).values({
+    userId: data.userId,
+    title: data.title,
+    message: data.message,
+    type: data.type || "info",
+    link: data.link || null,
+  });
+}
+
+export async function createBroadcastNotification(data: {
+  title: string;
+  message: string;
+  type?: "info" | "success" | "warning" | "error" | "trade" | "kyc" | "system";
+  link?: string | null;
+}) {
+  const db = await getDb();
+  if (!db) return;
+  // userId = 0 means broadcast to all users
+  await db.insert(notifications).values({
+    userId: 0,
+    title: data.title,
+    message: data.message,
+    type: data.type || "info",
+    link: data.link || null,
+  });
+}
+
+export async function getUserNotifications(userId: number, limit = 50) {
+  const db = await getDb();
+  if (!db) return [];
+  // Get notifications targeted to this user OR broadcast (userId=0)
+  const result = await db
+    .select()
+    .from(notifications)
+    .where(
+      sql`${notifications.userId} = ${userId} OR ${notifications.userId} = 0`
+    )
+    .orderBy(desc(notifications.createdAt))
+    .limit(limit);
+  return result;
+}
+
+export async function getUnreadNotificationCount(userId: number) {
+  const db = await getDb();
+  if (!db) return 0;
+  const result = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(notifications)
+    .where(
+      and(
+        sql`(${notifications.userId} = ${userId} OR ${notifications.userId} = 0)`,
+        eq(notifications.isRead, false)
+      )
+    );
+  return result[0]?.count || 0;
+}
+
+export async function markNotificationRead(notificationId: number, userId: number) {
+  const db = await getDb();
+  if (!db) return;
+  // Only mark if it belongs to this user or is a broadcast
+  await db
+    .update(notifications)
+    .set({ isRead: true })
+    .where(
+      and(
+        eq(notifications.id, notificationId),
+        sql`(${notifications.userId} = ${userId} OR ${notifications.userId} = 0)`
+      )
+    );
+}
+
+export async function markAllNotificationsRead(userId: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(notifications)
+    .set({ isRead: true })
+    .where(
+      and(
+        sql`(${notifications.userId} = ${userId} OR ${notifications.userId} = 0)`,
+        eq(notifications.isRead, false)
+      )
+    );
+}
+
+export async function getAllNotificationsAdmin(limit = 100) {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db
+    .select()
+    .from(notifications)
+    .orderBy(desc(notifications.createdAt))
+    .limit(limit);
+  return result;
+}
+
+// ── Device Token helpers ──────────────────────────────────────────────
+
+export async function registerDeviceToken(userId: number, token: string, platform: "android" | "ios" | "web") {
+  const db = await getDb();
+  if (!db) return;
+
+  // Deactivate any existing tokens with the same value (could be from another user)
+  await db.update(deviceTokens).set({ active: false }).where(eq(deviceTokens.token, token));
+
+  // Upsert: check if this user already has this token
+  const existing = await db.select().from(deviceTokens)
+    .where(and(eq(deviceTokens.userId, userId), eq(deviceTokens.token, token)))
+    .limit(1);
+
+  if (existing.length > 0) {
+    await db.update(deviceTokens)
+      .set({ active: true, platform })
+      .where(eq(deviceTokens.id, existing[0].id));
+  } else {
+    await db.insert(deviceTokens).values({ userId, token, platform, active: true });
+  }
+}
+
+export async function deactivateDeviceToken(token: string) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(deviceTokens).set({ active: false }).where(eq(deviceTokens.token, token));
+}
+
+export async function getActiveTokensForUser(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(deviceTokens)
+    .where(and(eq(deviceTokens.userId, userId), eq(deviceTokens.active, true)));
+}
+
+export async function getAllActiveTokens() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(deviceTokens).where(eq(deviceTokens.active, true));
+}
