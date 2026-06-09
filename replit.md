@@ -1,24 +1,25 @@
 # Project Overview
 
-This is a full-stack mobile/web trading application built with TypeScript, React (Vite), Node.js, and Capacitor for native mobile (iOS/Android). The backend uses Drizzle ORM with a MySQL database for the core application schema. A Replit PostgreSQL database is also provisioned and holds a starter schema (users, sessions, posts).
+This is a full-stack mobile/web trading application built with TypeScript, React (Vite), Node.js, and Capacitor for native mobile (iOS/Android).
 
 ## Key directories
 
 - `client/` — React frontend (Vite)
 - `server/` — Node.js API server
-- `drizzle/` — Drizzle ORM schema and migrations (MySQL dialect)
+- `drizzle/` — Drizzle ORM schema and migrations (MySQL dialect, for future MySQL connection)
 - `db/` — PostgreSQL starter schema (`schema.sql`) and documentation (`README.md`)
 
-## Databases
+## Database
 
-Two separate databases are configured:
+Replit's built-in **PostgreSQL** database is provisioned and connected via `DATABASE_URL`. The starter schema (tables: `users`, `sessions`, `posts`) is defined in `db/schema.sql`.
 
-| Database   | Connection | Used by |
-|------------|------------|---------|
-| MySQL (app schema) | `DATABASE_URL` secret — MySQL connection string | `server/db.ts`, `drizzle/schema.ts`, `drizzle.config.ts` |
-| PostgreSQL (starter schema) | Individual `PG*` env vars (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`) | `db/schema.sql` — tables: `users`, `sessions`, `posts` |
+Apply or re-apply the schema with:
 
-> **Do not** use `DATABASE_URL` for the PostgreSQL connection — it is reserved for the MySQL app database. Construct the PostgreSQL URL from `PG*` variables or let `pg` pick them up automatically. See `db/README.md` for details.
+```bash
+npm run db:migrate
+```
+
+The existing `server/db.ts` and `drizzle/schema.ts` files use a MySQL dialect and are written for an external MySQL service. If a MySQL database is added, rename its connection string to `MYSQL_DATABASE_URL` and update `server/_core/env.ts` and `drizzle.config.ts` accordingly to keep the two databases separate.
 
 ## User preferences
 

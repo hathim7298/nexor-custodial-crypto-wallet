@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "db:push": "drizzle-kit generate && drizzle-kit migrate",
+    "db:migrate": "psql \"$DATABASE_URL\" -f db/schema.sql",
     "mobile:build": "vite build && npx cap sync",
     "mobile:android": "vite build && npx cap sync android && npx cap open android",
     "mobile:ios": "vite build && npx cap sync ios && npx cap open ios",

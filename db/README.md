@@ -1,72 +1,64 @@
 # Database
 
-Replit's built-in PostgreSQL database is provisioned for this project. Connection details are available via individual `PG*` environment variables (set automatically by Replit).
+Replit's built-in PostgreSQL database is provisioned for this project. The connection string is available as `DATABASE_URL` (set automatically by Replit), along with individual `PG*` variables.
 
-> **Important:** The application's existing `DATABASE_URL` secret is reserved for the **MySQL** connection used by `server/db.ts` and Drizzle ORM. Do **not** use `DATABASE_URL` for the PostgreSQL starter schema — use the `PG*` variables (or construct a connection string from them) as shown below.
+## Environment variables
 
-## PostgreSQL environment variables
+| Variable       | Description                             |
+|----------------|-----------------------------------------|
+| `DATABASE_URL` | Full PostgreSQL connection string       |
+| `PGHOST`       | Database host                           |
+| `PGPORT`       | Port (default 5432)                     |
+| `PGUSER`       | Username                                |
+| `PGPASSWORD`   | Password                                |
+| `PGDATABASE`   | Database name                           |
 
-| Variable      | Description               |
-|---------------|---------------------------|
-| `PGHOST`      | Database host             |
-| `PGPORT`      | Port (default 5432)       |
-| `PGUSER`      | Username                  |
-| `PGPASSWORD`  | Password                  |
-| `PGDATABASE`  | Database name             |
-
-You can build a connection string from these at runtime:
-
-```
-postgresql://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$PGDATABASE
-```
+> **MySQL note:** The existing Drizzle ORM code in `server/db.ts` and `drizzle.config.ts` also reads `DATABASE_URL`, but was written for an external MySQL service. If a MySQL database is ever added alongside PostgreSQL, rename the MySQL secret to `MYSQL_DATABASE_URL` and update `server/_core/env.ts` and `drizzle.config.ts` to read from that variable instead.
 
 ## Schema
 
 The starter schema lives in `db/schema.sql` and defines three tables:
 
-| Table      | Columns                                                                 |
-|------------|-------------------------------------------------------------------------|
-| `users`    | id, name, email (unique), password_hash, created_at                     |
-| `sessions` | id, user_id (FK→users), token (unique), created_at, expires_at          |
-| `posts`    | id, user_id (FK→users), title, body, created_at, updated_at             |
+| Table      | Columns                                                                |
+|------------|------------------------------------------------------------------------|
+| `users`    | id, name, email (unique), password_hash, created_at                    |
+| `sessions` | id, user_id (FK→users), token (unique), created_at, expires_at         |
+| `posts`    | id, user_id (FK→users), title, body, created_at, updated_at            |
 
 All `CREATE TABLE` and `CREATE INDEX` statements use `IF NOT EXISTS`, so the script is safe to re-run.
 
-### Applying the migration
+## Applying the migration
+
+### Via npm script (recommended)
 
 ```bash
-psql "postgresql://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$PGDATABASE" -f db/schema.sql
+npm run db:migrate
 ```
 
-Or, if the `psql` client uses the `PG*` variables automatically:
+This runs `psql "$DATABASE_URL" -f db/schema.sql`.
+
+### Manually
 
 ```bash
-psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -f db/schema.sql
+psql "$DATABASE_URL" -f db/schema.sql
 ```
 
 ### Verify the schema was applied
 
 ```bash
-psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" \
-  -c "\dt users sessions posts"
+psql "$DATABASE_URL" -c "\dt users sessions posts"
 ```
 
-Expected output lists `users`, `sessions`, and `posts`.
+Expected output: three rows listing `users`, `sessions`, and `posts`.
 
 ## Connecting from application code
 
-### Node.js — `pg` (using PG* env vars, which `pg` picks up automatically)
+### Node.js — `pg`
 
 ```ts
 import { Pool } from "pg";
 
-// pg reads PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE automatically
-const pool = new Pool();
-
-// Or explicitly construct the URL to avoid DATABASE_URL collision:
-const pgUrl = `postgresql://${process.env.PGUSER}:${process.env.PGPASSWORD}` +
-              `@${process.env.PGHOST}:${process.env.PGPORT}/${process.env.PGDATABASE}`;
-const pool2 = new Pool({ connectionString: pgUrl });
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 const { rows } = await pool.query("SELECT * FROM users LIMIT 10");
 ```
@@ -76,10 +68,7 @@ const { rows } = await pool.query("SELECT * FROM users LIMIT 10");
 ```ts
 import postgres from "postgres";
 
-const pgUrl = `postgresql://${process.env.PGUSER}:${process.env.PGPASSWORD}` +
-              `@${process.env.PGHOST}:${process.env.PGPORT}/${process.env.PGDATABASE}`;
-const sql = postgres(pgUrl);
-
+const sql = postgres(process.env.DATABASE_URL!);
 const users = await sql`SELECT * FROM users LIMIT 10`;
 ```
 
@@ -89,9 +78,6 @@ const users = await sql`SELECT * FROM users LIMIT 10`;
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-// pg picks up PG* vars automatically
-const pool = new Pool();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const db = drizzle(pool);
 ```
-
-> **Note:** `server/db.ts` uses Drizzle with the **MySQL** dialect. The PostgreSQL starter schema is independent; keep the two databases separate.
