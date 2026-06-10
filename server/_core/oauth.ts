@@ -1,7 +1,9 @@
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
+import crypto from "crypto";
 import type { Express, Request, Response } from "express";
 import * as db from "../db";
-import { getSessionCookieOptions } from "./cookies";
+import { ENV } from "./env";
+import { NONCE_COOKIE, getNonceCookieOptions, getSessionCookieOptions } from "./cookies";
 import { sdk } from "./sdk";
 import { sendLoginEmail } from "../emailNotifications";
 
@@ -10,7 +12,49 @@ function getQueryParam(req: Request, key: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function getNonceCookie(req: Request): string | undefined {
+  const raw = req.headers.cookie ?? "";
+  const pairs = raw.split(";");
+  for (const pair of pairs) {
+    const [k, v] = pair.trim().split("=");
+    if (k === NONCE_COOKIE && v) return decodeURIComponent(v);
+  }
+  return undefined;
+}
+
 export function registerOAuthRoutes(app: Express) {
+  app.get("/api/oauth/initiate", (req: Request, res: Response) => {
+    const returnPath = getQueryParam(req, "returnPath");
+
+    const oauthPortalUrl = process.env.VITE_OAUTH_PORTAL_URL ?? "";
+    const appId = ENV.appId;
+    if (!oauthPortalUrl || !appId) {
+      res.status(500).json({ error: "OAuth is not configured on the server" });
+      return;
+    }
+
+    const origin = req.headers.origin ?? `${req.protocol}://${req.headers.host}`;
+    const redirectUri = `${origin}/api/oauth/callback`;
+
+    const nonce = crypto.randomBytes(32).toString("hex");
+
+    const statePayload = JSON.stringify({
+      redirectUri,
+      ...(returnPath ? { returnPath } : {}),
+      nonce,
+    });
+    const state = Buffer.from(statePayload).toString("base64");
+
+    const loginUrl = new URL(`${oauthPortalUrl}/app-auth`);
+    loginUrl.searchParams.set("appId", appId);
+    loginUrl.searchParams.set("redirectUri", redirectUri);
+    loginUrl.searchParams.set("state", state);
+    loginUrl.searchParams.set("type", "signIn");
+
+    res.cookie(NONCE_COOKIE, nonce, getNonceCookieOptions(req));
+    res.json({ url: loginUrl.toString() });
+  });
+
   app.get("/api/oauth/callback", async (req: Request, res: Response) => {
     const code = getQueryParam(req, "code");
     const state = getQueryParam(req, "state");
@@ -19,6 +63,17 @@ export function registerOAuthRoutes(app: Express) {
       res.status(400).json({ error: "code and state are required" });
       return;
     }
+
+    const cookieNonce = getNonceCookie(req);
+    const { nonce: stateNonce } = sdk.decodeOAuthState(state);
+
+    if (!cookieNonce || !stateNonce || cookieNonce !== stateNonce) {
+      console.warn("[OAuth] State nonce mismatch — possible login CSRF attempt");
+      res.status(400).json({ error: "Invalid OAuth state" });
+      return;
+    }
+
+    res.clearCookie(NONCE_COOKIE, { path: "/" });
 
     try {
       const tokenResponse = await sdk.exchangeCodeForToken(code, state);
@@ -37,7 +92,6 @@ export function registerOAuthRoutes(app: Express) {
         lastSignedIn: new Date(),
       });
 
-      // Send login notification email if user has email
       if (user?.email) {
         const clientIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0] || req.socket.remoteAddress;
         sendLoginEmail(user.email, user.name || "User", new Date(), clientIp).catch((err) => {

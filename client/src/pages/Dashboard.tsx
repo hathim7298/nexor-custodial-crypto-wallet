@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
-import { getLoginUrl } from "@/const";
+import { redirectToLogin } from "@/const";
 import {
   generateMnemonic,
   validateMnemonic,
@@ -135,7 +135,7 @@ export default function Dashboard() {
   // Redirect if not authenticated
   useEffect(() => {
     if (!loading && !isAuthenticated) {
-      window.location.href = getLoginUrl("/dashboard");
+      void redirectToLogin("/dashboard");
     }
   }, [loading, isAuthenticated]);
 

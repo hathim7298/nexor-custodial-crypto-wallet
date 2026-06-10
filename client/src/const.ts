@@ -1,23 +1,10 @@
 export { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 
-// Generate login URL at runtime so redirect URI reflects the current origin.
-export const getLoginUrl = (returnPath?: string) => {
-  const oauthPortalUrl = import.meta.env.VITE_OAUTH_PORTAL_URL;
-  const appId = import.meta.env.VITE_APP_ID;
-  const origin = window.location.origin;
-  const redirectUri = `${origin}/api/oauth/callback`;
-  
-  // Encode origin + optional return path in state
-  const statePayload = returnPath 
-    ? JSON.stringify({ redirectUri, returnPath })
-    : redirectUri;
-  const state = btoa(statePayload);
-
-  const url = new URL(`${oauthPortalUrl}/app-auth`);
-  url.searchParams.set("appId", appId);
-  url.searchParams.set("redirectUri", redirectUri);
-  url.searchParams.set("state", state);
-  url.searchParams.set("type", "signIn");
-
-  return url.toString();
+export const redirectToLogin = async (returnPath?: string): Promise<void> => {
+  const params = new URLSearchParams();
+  if (returnPath) params.set("returnPath", returnPath);
+  const res = await fetch(`/api/oauth/initiate?${params}`, { credentials: "include" });
+  if (!res.ok) throw new Error("Failed to initiate login");
+  const { url } = await res.json();
+  window.location.href = url;
 };

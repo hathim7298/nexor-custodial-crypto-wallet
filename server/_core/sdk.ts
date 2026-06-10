@@ -38,9 +38,21 @@ class OAuthService {
     }
   }
 
-  private decodeState(state: string): string {
-    const redirectUri = atob(state);
-    return redirectUri;
+  private decodeState(state: string): { redirectUri: string; nonce?: string; returnPath?: string } {
+    try {
+      const decoded = atob(state);
+      const parsed = JSON.parse(decoded);
+      if (typeof parsed === "object" && parsed !== null && typeof parsed.redirectUri === "string") {
+        return {
+          redirectUri: parsed.redirectUri,
+          nonce: typeof parsed.nonce === "string" ? parsed.nonce : undefined,
+          returnPath: typeof parsed.returnPath === "string" ? parsed.returnPath : undefined,
+        };
+      }
+      return { redirectUri: decoded };
+    } catch {
+      return { redirectUri: "" };
+    }
   }
 
   async getTokenByCode(
@@ -51,7 +63,7 @@ class OAuthService {
       clientId: ENV.appId,
       grantType: "authorization_code",
       code,
-      redirectUri: this.decodeState(state),
+      redirectUri: this.decodeState(state).redirectUri,
     };
 
     const { data } = await this.client.post<ExchangeTokenResponse>(
@@ -125,6 +137,10 @@ class SDKServer {
     return this.oauthService.getTokenByCode(code, state);
   }
 
+  decodeOAuthState(state: string): { redirectUri: string; nonce?: string; returnPath?: string } {
+    return (this.oauthService as any).decodeState(state);
+  }
+
   /**
    * Get user information using access token
    * @example
@@ -156,6 +172,11 @@ class SDKServer {
 
   private getSessionSecret() {
     const secret = ENV.cookieSecret;
+    if (!secret || secret.length < 32) {
+      throw new Error(
+        "[Auth] JWT_SECRET is not configured or is too short. Cannot sign or verify sessions."
+      );
+    }
     return new TextEncoder().encode(secret);
   }
 
@@ -215,9 +236,10 @@ class SDKServer {
       if (
         !isNonEmptyString(openId) ||
         !isNonEmptyString(appId) ||
-        !isNonEmptyString(name)
+        !isNonEmptyString(name) ||
+        appId !== ENV.appId
       ) {
-        console.warn("[Auth] Session payload missing required fields");
+        console.warn("[Auth] Session payload missing required fields or appId mismatch");
         return null;
       }
 

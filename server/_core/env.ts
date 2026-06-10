@@ -8,3 +8,15 @@ export const ENV = {
   forgeApiUrl: process.env.BUILT_IN_FORGE_API_URL ?? "",
   forgeApiKey: process.env.BUILT_IN_FORGE_API_KEY ?? "",
 };
+
+const MIN_JWT_SECRET_LENGTH = 32;
+
+export function validateEnv(): void {
+  const secret = process.env.JWT_SECRET ?? "";
+  if (secret.length < MIN_JWT_SECRET_LENGTH) {
+    throw new Error(
+      `[Config] JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters. ` +
+        `Set a strong random value in the environment before starting the server.`
+    );
+  }
+}

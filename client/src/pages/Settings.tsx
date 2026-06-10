@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { getLoginUrl } from "@/const";
+import { redirectToLogin } from "@/const";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -71,7 +71,7 @@ export default function Settings() {
   }
 
   if (!isAuthenticated) {
-    window.location.href = getLoginUrl("/settings");
+    void redirectToLogin("/settings");
     return null;
   }
 

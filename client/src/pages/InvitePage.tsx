@@ -7,7 +7,6 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Lock, CheckCircle, XCircle, Loader2 } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 
-import { getLoginUrl } from "@/const";
 import { toast } from "sonner";
 
 export default function InvitePage() {
