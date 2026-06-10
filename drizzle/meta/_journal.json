@@ -64,6 +64,13 @@
       "when": 1780964559817,
       "tag": "0008_flawless_princess_powerful",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1781100630539,
+      "tag": "0009_redundant_chamber",
+      "breakpoints": true
     }
   ]
 }

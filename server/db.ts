@@ -1,6 +1,6 @@
 import { eq, and, gt, sql, desc } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users, inviteCodes, InsertInviteCode, walletBalances, balanceTransactions, kycSubmissions, InsertKycSubmission, trades, InsertTrade, notifications, InsertNotification, deviceTokens, InsertDeviceToken } from "../drizzle/schema";
+import { InsertUser, users, inviteCodes, InsertInviteCode, walletBalances, balanceTransactions, kycSubmissions, InsertKycSubmission, trades, InsertTrade, notifications, InsertNotification, deviceTokens, InsertDeviceToken, notificationReads } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -486,7 +486,7 @@ export async function getUserNotifications(userId: number, limit = 50) {
   const db = await getDb();
   if (!db) return [];
   // Get notifications targeted to this user OR broadcast (userId=0)
-  const result = await db
+  const rows = await db
     .select()
     .from(notifications)
     .where(
@@ -494,51 +494,131 @@ export async function getUserNotifications(userId: number, limit = 50) {
     )
     .orderBy(desc(notifications.createdAt))
     .limit(limit);
-  return result;
+
+  // For broadcast rows (userId=0), isRead is per-user — look it up in notification_reads.
+  // This prevents one user's read action from affecting all others.
+  const broadcastIds = rows
+    .filter((n) => n.userId === 0)
+    .map((n) => n.id);
+
+  const readBroadcastIds = new Set<number>();
+  if (broadcastIds.length > 0) {
+    const reads = await db
+      .select({ notificationId: notificationReads.notificationId })
+      .from(notificationReads)
+      .where(
+        and(
+          eq(notificationReads.userId, userId),
+          sql`${notificationReads.notificationId} IN (${sql.join(broadcastIds.map((id) => sql`${id}`), sql`, `)})`
+        )
+      );
+    reads.forEach((r) => readBroadcastIds.add(r.notificationId));
+  }
+
+  return rows.map((n) =>
+    n.userId === 0 ? { ...n, isRead: readBroadcastIds.has(n.id) } : n
+  );
 }
 
 export async function getUnreadNotificationCount(userId: number) {
   const db = await getDb();
   if (!db) return 0;
-  const result = await db
+
+  // Personal unread count
+  const personalResult = await db
     .select({ count: sql<number>`count(*)` })
     .from(notifications)
     .where(
       and(
-        sql`(${notifications.userId} = ${userId} OR ${notifications.userId} = 0)`,
+        eq(notifications.userId, userId),
         eq(notifications.isRead, false)
       )
     );
-  return result[0]?.count || 0;
+  const personalCount = Number(personalResult[0]?.count || 0);
+
+  // Broadcast unread count: broadcast rows not yet read by this user
+  const broadcastResult = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(notifications)
+    .where(
+      and(
+        eq(notifications.userId, 0),
+        sql`${notifications.id} NOT IN (
+          SELECT ${notificationReads.notificationId}
+          FROM ${notificationReads}
+          WHERE ${notificationReads.userId} = ${userId}
+        )`
+      )
+    );
+  const broadcastCount = Number(broadcastResult[0]?.count || 0);
+
+  return personalCount + broadcastCount;
 }
 
 export async function markNotificationRead(notificationId: number, userId: number) {
   const db = await getDb();
   if (!db) return;
-  // Only mark if it belongs to this user or is a broadcast
-  await db
-    .update(notifications)
-    .set({ isRead: true })
-    .where(
-      and(
-        eq(notifications.id, notificationId),
-        sql`(${notifications.userId} = ${userId} OR ${notifications.userId} = 0)`
-      )
-    );
+
+  // Check whether this notification is a broadcast or personal
+  const [notif] = await db
+    .select({ id: notifications.id, notifUserId: notifications.userId })
+    .from(notifications)
+    .where(eq(notifications.id, notificationId))
+    .limit(1);
+
+  if (!notif) return;
+
+  if (notif.notifUserId === 0) {
+    // Broadcast: record per-user read receipt instead of mutating the shared row
+    await db
+      .insert(notificationReads)
+      .ignore()
+      .values({ userId, notificationId });
+  } else if (notif.notifUserId === userId) {
+    // Personal notification: update the row directly
+    await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(eq(notifications.id, notificationId));
+  }
 }
 
 export async function markAllNotificationsRead(userId: number) {
   const db = await getDb();
   if (!db) return;
+
+  // Mark personal notifications read directly
   await db
     .update(notifications)
     .set({ isRead: true })
     .where(
       and(
-        sql`(${notifications.userId} = ${userId} OR ${notifications.userId} = 0)`,
+        eq(notifications.userId, userId),
         eq(notifications.isRead, false)
       )
     );
+
+  // For broadcasts: insert per-user read receipts for any not already recorded
+  const unreadBroadcasts = await db
+    .select({ id: notifications.id })
+    .from(notifications)
+    .where(
+      and(
+        eq(notifications.userId, 0),
+        sql`${notifications.id} NOT IN (
+          SELECT ${notificationReads.notificationId}
+          FROM ${notificationReads}
+          WHERE ${notificationReads.userId} = ${userId}
+        )`
+      )
+    );
+
+  if (unreadBroadcasts.length > 0) {
+    await db
+      .insert(notificationReads)
+      .ignore()
+      .values(unreadBroadcasts.map((n) => ({ userId, notificationId: n.id })));
+  }
 }
 
 export async function getAllNotificationsAdmin(limit = 100) {

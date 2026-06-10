@@ -152,6 +152,23 @@ export type DeviceToken = typeof deviceTokens.$inferSelect;
 export type InsertDeviceToken = typeof deviceTokens.$inferInsert;
 
 /**
+ * Per-user read receipts for broadcast notifications (userId = 0).
+ * Instead of mutating the shared broadcast row's isRead flag, each user's
+ * read state is stored here so one user cannot affect another's unread badge.
+ */
+export const notificationReads = mysqlTable("notification_reads", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  notificationId: int("notificationId").notNull(),
+  readAt: timestamp("readAt").defaultNow().notNull(),
+}, (table) => ({
+  uniqueUserNotification: uniqueIndex("uq_notification_reads_user_notif").on(table.userId, table.notificationId),
+}));
+
+export type NotificationRead = typeof notificationReads.$inferSelect;
+export type InsertNotificationRead = typeof notificationReads.$inferInsert;
+
+/**
  * Two-factor authentication secrets and settings.
  */
 export const twoFactorAuth = mysqlTable("two_factor_auth", {
