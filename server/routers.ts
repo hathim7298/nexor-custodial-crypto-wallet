@@ -30,6 +30,7 @@ import {
   approveKyc,
   rejectKyc,
   executeTrade,
+  executeTradeAtomic,
   getUserTrades,
   createNotification,
   createBroadcastNotification,
@@ -451,61 +452,124 @@ export const appRouter = router({
     execute: protectedProcedure
       .input(z.object({
         side: z.enum(["buy", "sell"]),
-        baseCoin: z.string().min(1),
-        quoteCoin: z.string().min(1),
+        baseCoin: z.string().min(1).max(20),
+        quoteCoin: z.string().min(1).max(20),
         amount: z.string().min(1),
         price: z.string().min(1),
       }))
       .mutation(async ({ input, ctx }) => {
-        // Verify KYC is approved
+        // ── 1. Compliance block check ─────────────────────────────────────────
+        const blocked = await isUserBlocked(ctx.user.id);
+        if (blocked) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: JSON.stringify({ code: "COMPLIANCE_BLOCKED" }),
+          });
+        }
+
+        // ── 2. KYC check ──────────────────────────────────────────────────────
         const kycStatus = await getUserKycStatus(ctx.user.id);
         if (kycStatus !== "approved") {
           throw new TRPCError({ code: "FORBIDDEN", message: "KYC verification required before trading." });
         }
 
+        // ── 3. Pair validation: must be a server-defined supported pair ───────
+        //    This also prevents self-referential trades (baseCoin === quoteCoin).
+        const SUPPORTED_PAIRS: Array<{ base: string; quote: string; coinGeckoId: string }> = [
+          { base: "BTC",  quote: "USDT", coinGeckoId: "bitcoin" },
+          { base: "ETH",  quote: "USDT", coinGeckoId: "ethereum" },
+          { base: "SOL",  quote: "USDT", coinGeckoId: "solana" },
+          { base: "BNB",  quote: "USDT", coinGeckoId: "binancecoin" },
+          { base: "AVAX", quote: "USDT", coinGeckoId: "avalanche-2" },
+          { base: "MATIC",quote: "USDT", coinGeckoId: "matic-network" },
+          { base: "LTC",  quote: "USDT", coinGeckoId: "litecoin" },
+          { base: "ETC",  quote: "USDT", coinGeckoId: "ethereum-classic" },
+          { base: "TRX",  quote: "USDT", coinGeckoId: "tron" },
+          { base: "ATOM", quote: "USDT", coinGeckoId: "cosmos" },
+          { base: "ARB",  quote: "USDT", coinGeckoId: "arbitrum" },
+          { base: "OP",   quote: "USDT", coinGeckoId: "optimism" },
+        ];
+
+        const baseCoin  = input.baseCoin.toUpperCase();
+        const quoteCoin = input.quoteCoin.toUpperCase();
+
+        const pairDef = SUPPORTED_PAIRS.find(
+          (p) => p.base === baseCoin && p.quote === quoteCoin
+        );
+        if (!pairDef) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Trading pair ${baseCoin}/${quoteCoin} is not supported.`,
+          });
+        }
+
+        // ── 4. Amount / price sanity ──────────────────────────────────────────
         const amount = parseFloat(input.amount);
-        const price = parseFloat(input.price);
-        if (isNaN(amount) || amount <= 0 || isNaN(price) || price <= 0) {
+        const clientPrice = parseFloat(input.price);
+        if (isNaN(amount) || amount <= 0 || isNaN(clientPrice) || clientPrice <= 0) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid amount or price" });
         }
 
-        const total = (amount * price).toString();
-
-        if (input.side === "buy") {
-          // Debit quote coin (e.g., USDT), credit base coin
-          try {
-            await debitBalance(ctx.user.id, input.quoteCoin.toLowerCase(), input.quoteCoin, total, `Buy ${input.amount} ${input.baseCoin}`, ctx.user.openId);
-          } catch (e: any) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: `Insufficient ${input.quoteCoin} balance` });
-          }
-          await addBalance(ctx.user.id, input.baseCoin.toLowerCase(), input.baseCoin, input.amount, `Bought ${input.amount} ${input.baseCoin} @ ${input.price}`, ctx.user.openId);
-        } else {
-          // Debit base coin, credit quote coin
-          try {
-            await debitBalance(ctx.user.id, input.baseCoin.toLowerCase(), input.baseCoin, input.amount, `Sell ${input.amount} ${input.baseCoin}`, ctx.user.openId);
-          } catch (e: any) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: `Insufficient ${input.baseCoin} balance` });
-          }
-          await addBalance(ctx.user.id, input.quoteCoin.toLowerCase(), input.quoteCoin, total, `Sold ${input.amount} ${input.baseCoin} @ ${input.price}`, ctx.user.openId);
+        // ── 5. Server-side price validation (±5 % tolerance) ─────────────────
+        //    Fetch the reference price from CoinGecko's free public API.
+        //    If the API is unavailable we abort rather than silently skip
+        //    the check, so callers cannot exploit downtime to mint balances.
+        let serverPrice: number;
+        try {
+          const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${pairDef.coinGeckoId}&vs_currencies=usd`;
+          const cgRes = await fetch(cgUrl, {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!cgRes.ok) throw new Error(`CoinGecko HTTP ${cgRes.status}`);
+          const cgData = await cgRes.json() as Record<string, { usd?: number }>;
+          const raw = cgData[pairDef.coinGeckoId]?.usd;
+          if (!raw || raw <= 0) throw new Error("CoinGecko returned no price");
+          serverPrice = raw;
+        } catch (err: any) {
+          console.error("[trading.execute] Price oracle unavailable:", err.message);
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Price oracle unavailable. Please try again shortly.",
+          });
         }
 
-        // Record the trade
-        await executeTrade({
-          userId: ctx.user.id,
-          side: input.side,
-          baseCoin: input.baseCoin,
-          quoteCoin: input.quoteCoin,
-          amount: input.amount,
-          price: input.price,
-          total,
-        });
+        const priceDrift = Math.abs(clientPrice - serverPrice) / serverPrice;
+        if (priceDrift > 0.05) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Submitted price deviates too far from the current market price. Please refresh and retry.",
+          });
+        }
+
+        // Use the server-side price to compute the authoritative total
+        const total = (amount * serverPrice).toFixed(10);
+
+        // ── 6. Atomic balance debit + credit + trade record ───────────────────
+        try {
+          await executeTradeAtomic({
+            userId: ctx.user.id,
+            openId: ctx.user.openId,
+            side: input.side,
+            baseCoin,
+            quoteCoin,
+            amount: input.amount,
+            price: serverPrice.toString(),
+            total,
+          });
+        } catch (e: any) {
+          if (e.message?.startsWith("Insufficient") || e.message?.startsWith("No ")) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
+          }
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Trade execution failed." });
+        }
 
         // Auto-notify user of trade execution
         try {
           await createNotification({
             userId: ctx.user.id,
-            title: `Trade Executed: ${input.side.toUpperCase()} ${input.baseCoin}`,
-            message: `${input.side === "buy" ? "Bought" : "Sold"} ${input.amount} ${input.baseCoin} at $${input.price} for $${Number(total).toFixed(2)} ${input.quoteCoin}.`,
+            title: `Trade Executed: ${input.side.toUpperCase()} ${baseCoin}`,
+            message: `${input.side === "buy" ? "Bought" : "Sold"} ${input.amount} ${baseCoin} at $${serverPrice.toFixed(2)} for $${Number(total).toFixed(2)} ${quoteCoin}.`,
             type: "trade",
             link: "/dashboard",
           });
@@ -516,10 +580,10 @@ export const appRouter = router({
           sendTradeConfirmationEmail(ctx.user.email, ctx.user.name || "User", {
             id: `TRADE-${Date.now()}`,
             type: input.side as "buy" | "sell",
-            baseSymbol: input.baseCoin,
-            quoteSymbol: input.quoteCoin,
+            baseSymbol: baseCoin,
+            quoteSymbol: quoteCoin,
             amount: parseFloat(input.amount),
-            price: parseFloat(input.price),
+            price: serverPrice,
             total: parseFloat(total),
             timestamp: new Date(),
           }).catch((err) => {

@@ -436,6 +436,127 @@ export async function executeTrade(data: InsertTrade) {
   await db.insert(trades).values(data);
 }
 
+/**
+ * Executes a trade atomically inside a single database transaction with row-level
+ * locking (SELECT … FOR UPDATE) so that concurrent requests cannot race on the
+ * same balance rows.  All four writes (debit, credit, two balance-transaction
+ * records, and the trade record) either commit together or roll back together,
+ * eliminating partial-failure windows.
+ */
+export async function executeTradeAtomic(params: {
+  userId: number;
+  openId: string;
+  side: "buy" | "sell";
+  baseCoin: string;
+  quoteCoin: string;
+  amount: string;
+  price: string;
+  total: string;
+}): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const { userId, openId, side, baseCoin, quoteCoin, amount, price, total } = params;
+
+  await db.transaction(async (tx) => {
+    if (side === "buy") {
+      const quoteChainId = quoteCoin.toLowerCase();
+      const baseChainId = baseCoin.toLowerCase();
+
+      // Lock quote-coin row and verify sufficient funds
+      const quoteResult = await tx.execute(
+        sql`SELECT balance FROM wallet_balances WHERE userId = ${userId} AND chainId = ${quoteChainId} FOR UPDATE`
+      );
+      const quoteRows = quoteResult[0] as unknown as any[];
+      if (!quoteRows.length) throw new Error(`No ${quoteCoin} balance record found`);
+      const quoteBal = parseFloat(quoteRows[0].balance as string);
+      const debitAmt = parseFloat(total);
+      if (debitAmt > quoteBal) throw new Error(`Insufficient ${quoteCoin} balance`);
+      const newQuoteBal = (quoteBal - debitAmt).toFixed(10);
+
+      await tx.execute(
+        sql`UPDATE wallet_balances SET balance = ${newQuoteBal} WHERE userId = ${userId} AND chainId = ${quoteChainId}`
+      );
+      await tx.insert(balanceTransactions).values({
+        userId, chainId: quoteChainId, symbol: quoteCoin,
+        amount: total, type: "debit",
+        note: `Buy ${amount} ${baseCoin}`, createdBy: openId,
+      });
+
+      // Lock base-coin row (may not exist yet)
+      const baseResult = await tx.execute(
+        sql`SELECT balance FROM wallet_balances WHERE userId = ${userId} AND chainId = ${baseChainId} FOR UPDATE`
+      );
+      const baseRows = baseResult[0] as unknown as any[];
+      if (baseRows.length > 0) {
+        const baseBal = parseFloat(baseRows[0].balance as string);
+        const newBaseBal = (baseBal + parseFloat(amount)).toFixed(10);
+        await tx.execute(
+          sql`UPDATE wallet_balances SET balance = ${newBaseBal} WHERE userId = ${userId} AND chainId = ${baseChainId}`
+        );
+      } else {
+        await tx.insert(walletBalances).values({
+          userId, chainId: baseChainId, symbol: baseCoin, balance: amount,
+        });
+      }
+      await tx.insert(balanceTransactions).values({
+        userId, chainId: baseChainId, symbol: baseCoin,
+        amount, type: "credit",
+        note: `Bought ${amount} ${baseCoin} @ ${price}`, createdBy: openId,
+      });
+
+    } else {
+      const baseChainId = baseCoin.toLowerCase();
+      const quoteChainId = quoteCoin.toLowerCase();
+
+      // Lock base-coin row and verify sufficient funds
+      const baseResult = await tx.execute(
+        sql`SELECT balance FROM wallet_balances WHERE userId = ${userId} AND chainId = ${baseChainId} FOR UPDATE`
+      );
+      const baseRows = baseResult[0] as unknown as any[];
+      if (!baseRows.length) throw new Error(`No ${baseCoin} balance record found`);
+      const baseBal = parseFloat(baseRows[0].balance as string);
+      const debitAmt = parseFloat(amount);
+      if (debitAmt > baseBal) throw new Error(`Insufficient ${baseCoin} balance`);
+      const newBaseBal = (baseBal - debitAmt).toFixed(10);
+
+      await tx.execute(
+        sql`UPDATE wallet_balances SET balance = ${newBaseBal} WHERE userId = ${userId} AND chainId = ${baseChainId}`
+      );
+      await tx.insert(balanceTransactions).values({
+        userId, chainId: baseChainId, symbol: baseCoin,
+        amount, type: "debit",
+        note: `Sell ${amount} ${baseCoin}`, createdBy: openId,
+      });
+
+      // Lock quote-coin row (may not exist yet)
+      const quoteResult = await tx.execute(
+        sql`SELECT balance FROM wallet_balances WHERE userId = ${userId} AND chainId = ${quoteChainId} FOR UPDATE`
+      );
+      const quoteRows = quoteResult[0] as unknown as any[];
+      if (quoteRows.length > 0) {
+        const quoteBal = parseFloat(quoteRows[0].balance as string);
+        const newQuoteBal = (quoteBal + parseFloat(total)).toFixed(10);
+        await tx.execute(
+          sql`UPDATE wallet_balances SET balance = ${newQuoteBal} WHERE userId = ${userId} AND chainId = ${quoteChainId}`
+        );
+      } else {
+        await tx.insert(walletBalances).values({
+          userId, chainId: quoteChainId, symbol: quoteCoin, balance: total,
+        });
+      }
+      await tx.insert(balanceTransactions).values({
+        userId, chainId: quoteChainId, symbol: quoteCoin,
+        amount: total, type: "credit",
+        note: `Sold ${amount} ${baseCoin} @ ${price}`, createdBy: openId,
+      });
+    }
+
+    // Record the trade — inside the same transaction for full atomicity
+    await tx.insert(trades).values({ userId, side, baseCoin, quoteCoin, amount, price, total });
+  });
+}
+
 export async function getUserTrades(userId: number) {
   const db = await getDb();
   if (!db) return [];
