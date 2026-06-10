@@ -1,0 +1,237 @@
+import { Pool } from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import {
+  pgTable,
+  serial,
+  text,
+  varchar,
+  integer,
+  timestamp,
+} from "drizzle-orm/pg-core";
+import { eq, desc } from "drizzle-orm";
+
+// ── Schema ─────────────────────────────────────────────────────────────────
+
+export const pgUsers = pgTable("users", {
+  id: serial("id").primaryKey(),
+  name: text("name"),
+  email: varchar("email", { length: 320 }).notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const pgSessions = pgTable("sessions", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  token: text("token").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
+export const pgPosts = pgTable("posts", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export type PgUser = typeof pgUsers.$inferSelect;
+export type InsertPgUser = typeof pgUsers.$inferInsert;
+export type PgSession = typeof pgSessions.$inferSelect;
+export type InsertPgSession = typeof pgSessions.$inferInsert;
+export type PgPost = typeof pgPosts.$inferSelect;
+export type InsertPgPost = typeof pgPosts.$inferInsert;
+
+// ── Connection ─────────────────────────────────────────────────────────────
+
+let _pool: Pool | null = null;
+let _pgDb: ReturnType<typeof drizzle> | null = null;
+
+function getPgPool(): Pool {
+  if (!_pool) {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error(
+        "[PostgreSQL] DATABASE_URL is not set. " +
+          "Provision a PostgreSQL database and ensure DATABASE_URL is available in the environment."
+      );
+    }
+    _pool = new Pool({ connectionString });
+    _pool.on("error", (err) => {
+      console.error("[PostgreSQL] Unexpected pool error:", err.message);
+    });
+  }
+  return _pool;
+}
+
+export function getPgDb() {
+  if (!_pgDb) {
+    _pgDb = drizzle(getPgPool());
+  }
+  return _pgDb;
+}
+
+/**
+ * Validates the PostgreSQL connection by executing a lightweight query.
+ * Called once at server startup — logs clearly and throws if the DB is
+ * unreachable or DATABASE_URL is missing.
+ */
+export async function validatePgConnection(): Promise<void> {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      "[PostgreSQL] DATABASE_URL is not set. " +
+        "Set this environment variable before starting the server."
+    );
+  }
+  try {
+    const db = getPgDb();
+    await db.execute("SELECT 1" as any);
+    console.log("[PostgreSQL] Connection validated successfully.");
+  } catch (err: any) {
+    console.error("[PostgreSQL] Failed to connect:", err.message);
+    throw err;
+  }
+}
+
+// ── User helpers ────────────────────────────────────────────────────────────
+
+export async function getPgUsers(): Promise<PgUser[]> {
+  const db = getPgDb();
+  return db.select().from(pgUsers).orderBy(desc(pgUsers.createdAt));
+}
+
+export async function getPgUserById(id: number): Promise<PgUser | undefined> {
+  const db = getPgDb();
+  const rows = await db
+    .select()
+    .from(pgUsers)
+    .where(eq(pgUsers.id, id))
+    .limit(1);
+  return rows[0];
+}
+
+export async function getPgUserByEmail(
+  email: string
+): Promise<PgUser | undefined> {
+  const db = getPgDb();
+  const rows = await db
+    .select()
+    .from(pgUsers)
+    .where(eq(pgUsers.email, email))
+    .limit(1);
+  return rows[0];
+}
+
+export async function createPgUser(data: InsertPgUser): Promise<PgUser> {
+  const db = getPgDb();
+  const rows = await db.insert(pgUsers).values(data).returning();
+  return rows[0];
+}
+
+/**
+ * Finds or creates a PG users row for an authenticated app user.
+ * The app's primary auth uses the MySQL/tRPC layer; this ensures a matching
+ * row exists in PostgreSQL so FK constraints on posts.user_id are satisfied.
+ * OAuth/JWT users don't have a real password_hash, so a sentinel value is
+ * stored — this row is never used for password auth.
+ */
+export async function ensurePgUser(opts: {
+  email: string;
+  name?: string | null;
+}): Promise<PgUser> {
+  const db = getPgDb();
+  const existing = await db
+    .select()
+    .from(pgUsers)
+    .where(eq(pgUsers.email, opts.email))
+    .limit(1);
+  if (existing.length > 0) return existing[0];
+  const rows = await db
+    .insert(pgUsers)
+    .values({
+      email: opts.email,
+      name: opts.name ?? null,
+      passwordHash: "managed_by_app_auth",
+    })
+    .returning();
+  return rows[0];
+}
+
+// ── Post helpers ────────────────────────────────────────────────────────────
+
+export async function getPgPosts(limit = 50): Promise<PgPost[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgPosts)
+    .orderBy(desc(pgPosts.createdAt))
+    .limit(limit);
+}
+
+export async function getPgPostById(id: number): Promise<PgPost | undefined> {
+  const db = getPgDb();
+  const rows = await db
+    .select()
+    .from(pgPosts)
+    .where(eq(pgPosts.id, id))
+    .limit(1);
+  return rows[0];
+}
+
+export async function getPgPostsByUser(userId: number): Promise<PgPost[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgPosts)
+    .where(eq(pgPosts.userId, userId))
+    .orderBy(desc(pgPosts.createdAt));
+}
+
+export async function createPgPost(data: InsertPgPost): Promise<PgPost> {
+  const db = getPgDb();
+  const rows = await db.insert(pgPosts).values(data).returning();
+  return rows[0];
+}
+
+export async function deletePgPost(id: number): Promise<void> {
+  const db = getPgDb();
+  await db.delete(pgPosts).where(eq(pgPosts.id, id));
+}
+
+// ── Session helpers ─────────────────────────────────────────────────────────
+
+export async function createPgSession(
+  data: InsertPgSession
+): Promise<PgSession> {
+  const db = getPgDb();
+  const rows = await db.insert(pgSessions).values(data).returning();
+  return rows[0];
+}
+
+export async function getPgSessionByToken(
+  token: string
+): Promise<PgSession | undefined> {
+  const db = getPgDb();
+  const rows = await db
+    .select()
+    .from(pgSessions)
+    .where(eq(pgSessions.token, token))
+    .limit(1);
+  return rows[0];
+}
+
+export async function deletePgSession(token: string): Promise<void> {
+  const db = getPgDb();
+  await db.delete(pgSessions).where(eq(pgSessions.token, token));
+}

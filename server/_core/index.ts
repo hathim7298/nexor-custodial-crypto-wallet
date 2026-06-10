@@ -1,6 +1,10 @@
 import "dotenv/config";
 import { validateEnv } from "./env";
 validateEnv();
+import { validatePgConnection } from "../pgDb";
+validatePgConnection().catch((err) => {
+  console.error("[Startup] PostgreSQL connection failed:", err.message);
+});
 import express from "express";
 import { createServer } from "http";
 import net from "net";

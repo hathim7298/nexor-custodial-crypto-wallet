@@ -47,6 +47,7 @@ import {
 import { getIntegrationStatus, lookupEthTransaction, getUSDCPrice } from "./integrations";
 import { sendTradeConfirmationEmail, sendKycStatusEmail, sendComplianceAlertEmail } from "./emailNotifications";
 import { validatePassword, hashPassword, verifyPassword } from "./authUtils";
+import { getPgPosts, createPgPost, deletePgPost, getPgPostById, getPgUsers, ensurePgUser } from "./pgDb";
 
 // Admin-only procedure
 const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
@@ -708,6 +709,67 @@ export const appRouter = router({
 
     usdcPrice: protectedProcedure.query(async () => {
       return getUSDCPrice();
+    }),
+  }),
+
+  // PostgreSQL posts — stored in Replit's built-in PostgreSQL database
+  posts: router({
+    list: publicProcedure
+      .input(z.object({ limit: z.number().int().min(1).max(100).default(50) }))
+      .query(async ({ input }) => {
+        return getPgPosts(input.limit);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        title: z.string().min(1).max(500),
+        body: z.string().default(""),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.user.email) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "A verified email address is required to create posts.",
+          });
+        }
+        const pgUser = await ensurePgUser({
+          email: ctx.user.email,
+          name: ctx.user.name,
+        });
+        const post = await createPgPost({
+          userId: pgUser.id,
+          title: input.title,
+          body: input.body,
+        });
+        return post;
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        const post = await getPgPostById(input.id);
+        if (!post) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Post not found." });
+        }
+        const isAdmin = ctx.user.role === "admin";
+        if (!isAdmin) {
+          if (!ctx.user.email) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Cannot verify post ownership without an email." });
+          }
+          const pgUser = await ensurePgUser({ email: ctx.user.email, name: ctx.user.name });
+          if (post.userId !== pgUser.id) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You can only delete your own posts." });
+          }
+        }
+        await deletePgPost(input.id);
+        return { success: true };
+      }),
+  }),
+
+  // PostgreSQL users (admin-only read from the pg users table)
+  pgUsers: router({
+    list: adminProcedure.query(async () => {
+      return getPgUsers();
     }),
   }),
 });
