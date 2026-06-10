@@ -263,7 +263,7 @@ export default function Dashboard() {
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <img
-              src="/manus-storage/nexor-logo_379520e7.png"
+              src="/nexor-logo.png"
               alt="Nexor Wallet"
               className="w-8 h-8 rounded-lg object-contain"
             />

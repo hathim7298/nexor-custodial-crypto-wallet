@@ -13,7 +13,7 @@ export default function Cookies() {
 
       <nav className="relative z-10 flex items-center justify-between px-6 py-5 max-w-5xl mx-auto">
         <div className="flex items-center gap-2 cursor-pointer" onClick={() => navigate("/")}>
-          <img src="/manus-storage/nexor-logo_379520e7.png" alt="Nexor Wallet" className="w-8 h-8 rounded-lg object-contain" />
+          <img src="/nexor-logo.png" alt="Nexor Wallet" className="w-8 h-8 rounded-lg object-contain" />
           <span className="text-lg font-bold gradient-text">Nexor Wallet</span>
         </div>
         <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="text-muted-foreground">

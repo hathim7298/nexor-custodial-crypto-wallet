@@ -45,3 +45,9 @@ externalPort = 3000
 [[ports]]
 localPort = 5000
 externalPort = 80
+
+[userenv]
+
+[userenv.shared]
+VITE_APP_ID = "BfWYHL8HA29GcjkkwHsA4q"
+VITE_OAUTH_PORTAL_URL = "https://manus.im"

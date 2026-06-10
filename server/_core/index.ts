@@ -50,21 +50,23 @@ async function startServer() {
       createContext,
     })
   );
-  // Catch malformed URI sequences (e.g. un-replaced %VAR% template literals in URLs)
-  app.use((err: Error, req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => {
-    if (err instanceof URIError) {
-      res.status(400).send("Bad Request: malformed URL");
-      return;
-    }
-    next(err);
-  });
-
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
     await setupVite(app, server);
   } else {
     serveStatic(app);
   }
+
+  // Error-handling middleware MUST be registered after all routes (including the
+  // Vite/static catch-all) so it can catch malformed URI sequences thrown during
+  // route param decoding (e.g. un-replaced %VAR% template literals in URLs).
+  app.use((err: Error, _req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => {
+    if (err instanceof URIError) {
+      res.status(400).send("Bad Request: malformed URL");
+      return;
+    }
+    next(err);
+  });
 
   const preferredPort = parseInt(process.env.PORT || "3000");
   const port = await findAvailablePort(preferredPort);

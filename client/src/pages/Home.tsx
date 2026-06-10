@@ -174,7 +174,7 @@ export default function Home() {
       {/* Nav */}
       <nav className="relative z-10 flex items-center justify-between px-6 py-5 max-w-7xl mx-auto">
         <div className="flex items-center gap-2.5">
-          <img src="/manus-storage/nexor-logo_379520e7.png" alt="Nexor Wallet" className="w-10 h-10 rounded-lg object-contain" />
+          <img src="/nexor-logo.png" alt="Nexor Wallet" className="w-10 h-10 rounded-lg object-contain" />
           <span className="text-xl font-bold gradient-text">Nexor Wallet</span>
         </div>
         <div className="flex items-center gap-4">
@@ -512,7 +512,7 @@ export default function Home() {
             {/* Brand */}
             <div className="md:col-span-1">
               <div className="flex items-center gap-2 mb-4">
-                <img src="/manus-storage/nexor-logo_379520e7.png" alt="Nexor Wallet" className="w-8 h-8 rounded-lg object-contain" />
+                <img src="/nexor-logo.png" alt="Nexor Wallet" className="w-8 h-8 rounded-lg object-contain" />
                 <span className="text-lg font-bold gradient-text">Nexor Wallet</span>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed mb-4">

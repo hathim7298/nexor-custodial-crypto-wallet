@@ -26,7 +26,10 @@ export function registerOAuthRoutes(app: Express) {
   app.get("/api/oauth/initiate", (req: Request, res: Response) => {
     const returnPath = getQueryParam(req, "returnPath");
 
-    const oauthPortalUrl = (process.env.VITE_OAUTH_PORTAL_URL || ENV.oAuthServerUrl) ?? "";
+    // The sign-in portal (manus.im) is a different host from the RPC API
+    // (api.manus.im / OAUTH_SERVER_URL). Do NOT fall back to the API host —
+    // it 404s on /app-auth and would silently break login. Fail loudly instead.
+    const oauthPortalUrl = process.env.VITE_OAUTH_PORTAL_URL ?? "";
     const appId = ENV.appId;
     if (!oauthPortalUrl || !appId) {
       res.status(500).json({ error: "OAuth is not configured on the server" });
