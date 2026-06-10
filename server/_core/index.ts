@@ -1,10 +1,25 @@
 import "dotenv/config";
 import { validateEnv } from "./env";
 validateEnv();
-import { validatePgConnection } from "../pgDb";
-validatePgConnection().catch((err) => {
-  console.error("[Startup] PostgreSQL connection failed:", err.message);
-});
+import { validatePgConnection, deleteExpiredPgSessions } from "../pgDb";
+validatePgConnection()
+  .then(() => deleteExpiredPgSessions())
+  .then((n) => {
+    if (n > 0) console.log(`[Sessions] Removed ${n} expired session(s) at startup.`);
+  })
+  .catch((err) => {
+    console.error("[Startup] PostgreSQL connection failed:", err.message);
+  });
+
+const SESSION_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+setInterval(async () => {
+  try {
+    const n = await deleteExpiredPgSessions();
+    if (n > 0) console.log(`[Sessions] Removed ${n} expired session(s).`);
+  } catch (err: any) {
+    console.error("[Sessions] Cleanup error:", err.message);
+  }
+}, SESSION_CLEANUP_INTERVAL_MS).unref();
 import express from "express";
 import { createServer } from "http";
 import net from "net";

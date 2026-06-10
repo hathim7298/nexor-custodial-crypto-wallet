@@ -8,7 +8,7 @@ import {
   integer,
   timestamp,
 } from "drizzle-orm/pg-core";
-import { eq, desc } from "drizzle-orm";
+import { eq, lt, gt, and, desc } from "drizzle-orm";
 
 // ── Schema ─────────────────────────────────────────────────────────────────
 
@@ -226,7 +226,7 @@ export async function getPgSessionByToken(
   const rows = await db
     .select()
     .from(pgSessions)
-    .where(eq(pgSessions.token, token))
+    .where(and(eq(pgSessions.token, token), gt(pgSessions.expiresAt, new Date())))
     .limit(1);
   return rows[0];
 }
@@ -234,4 +234,19 @@ export async function getPgSessionByToken(
 export async function deletePgSession(token: string): Promise<void> {
   const db = getPgDb();
   await db.delete(pgSessions).where(eq(pgSessions.token, token));
+}
+
+/**
+ * Deletes all sessions whose `expires_at` is in the past.
+ * Safe to call at startup and on a recurring interval.
+ * Returns the number of rows deleted.
+ */
+export async function deleteExpiredPgSessions(): Promise<number> {
+  const db = getPgDb();
+  const now = new Date();
+  const result = await db
+    .delete(pgSessions)
+    .where(lt(pgSessions.expiresAt, now))
+    .returning({ id: pgSessions.id });
+  return result.length;
 }
