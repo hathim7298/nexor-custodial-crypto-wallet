@@ -1,0 +1,3 @@
+- [pg-lockfile-gap](pg-lockfile-gap.md) — packages added to package.json after lockfile regeneration are silently missing from node_modules; run pnpm install to fix.
+- [analytics-html-envvars](analytics-html-envvars.md) — undefined VITE_* in index.html %VAR% tokens cause Express URIError (500) in dev; remove unused analytics script tags rather than leaving them as stubs.
+- [oauth-env-naming](oauth-env-naming.md) — OAUTH_SERVER_URL (secret set) is the backend API URL; VITE_OAUTH_PORTAL_URL (never set) was the portal redirect URL; oauth.ts now falls back to oAuthServerUrl.

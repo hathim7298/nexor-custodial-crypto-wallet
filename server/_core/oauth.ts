@@ -26,7 +26,7 @@ export function registerOAuthRoutes(app: Express) {
   app.get("/api/oauth/initiate", (req: Request, res: Response) => {
     const returnPath = getQueryParam(req, "returnPath");
 
-    const oauthPortalUrl = process.env.VITE_OAUTH_PORTAL_URL ?? "";
+    const oauthPortalUrl = (process.env.VITE_OAUTH_PORTAL_URL || ENV.oAuthServerUrl) ?? "";
     const appId = ENV.appId;
     if (!oauthPortalUrl || !appId) {
       res.status(500).json({ error: "OAuth is not configured on the server" });
