@@ -66,9 +66,7 @@ export default function AccountSettings() {
 
   const handleBiometricConfirm = async () => {
     try {
-      // For now, just enable biometric flag
-      // In production, would prompt for password and store encrypted
-      enableBiometric("");
+      enableBiometric();
       setBiometricEnabled(true);
       setShowBiometricDialog(false);
       toast.success("Biometric unlock enabled");

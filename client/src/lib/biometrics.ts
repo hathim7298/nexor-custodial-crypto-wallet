@@ -19,7 +19,15 @@ interface BiometricAuthResult {
 }
 
 const BIOMETRIC_ENABLED_KEY = 'nexor_biometric_enabled';
-const BIOMETRIC_ENCRYPTED_PASSWORD_KEY = 'nexor_biometric_password';
+// Legacy key written by an older version of this module that insecurely stored the
+// wallet password as base64 in localStorage. The key is never written again; it is
+// scrubbed unconditionally below and in every mutating entry point so that existing
+// installs are cleaned up immediately, regardless of the biometric toggle state.
+const BIOMETRIC_LEGACY_PASSWORD_KEY = 'nexor_biometric_password';
+
+// Run once at module load: remove any previously stored plaintext credential so
+// that existing users are protected as soon as this code is first executed.
+localStorage.removeItem(BIOMETRIC_LEGACY_PASSWORD_KEY);
 
 /**
  * Check if we're running on a native platform
@@ -96,42 +104,42 @@ export function isBiometricEnabled(): boolean {
 }
 
 /**
- * Enable biometric unlock and store the encrypted password reference
- * The password is encrypted with the device's secure enclave via biometrics
+ * Enable biometric unlock.
+ *
+ * NOTE: The wallet password is intentionally NOT stored here. Biometrics
+ * verify the user's identity via the OS prompt; the password must still be
+ * supplied separately so that no unlock secret is held in JavaScript-readable
+ * storage.
  */
-export function enableBiometric(walletPassword: string): void {
-  // Store the password encrypted in localStorage
-  // In production, use Capacitor Secure Storage or Keychain
-  const encoded = btoa(walletPassword);
+export function enableBiometric(): void {
+  // Scrub again defensively in case the module-level removal was bypassed
+  // (e.g. server-side rendering or a test environment without full init).
+  localStorage.removeItem(BIOMETRIC_LEGACY_PASSWORD_KEY);
   localStorage.setItem(BIOMETRIC_ENABLED_KEY, 'true');
-  localStorage.setItem(BIOMETRIC_ENCRYPTED_PASSWORD_KEY, encoded);
 }
 
 /**
- * Disable biometric unlock
+ * Disable biometric unlock and scrub any legacy stored values.
  */
 export function disableBiometric(): void {
   localStorage.removeItem(BIOMETRIC_ENABLED_KEY);
-  localStorage.removeItem(BIOMETRIC_ENCRYPTED_PASSWORD_KEY);
+  // Remove any password value that may have been written by an older version
+  // of this code to prevent stale plaintext credentials from persisting.
+  localStorage.removeItem(BIOMETRIC_LEGACY_PASSWORD_KEY);
 }
 
 /**
- * Get the stored password after successful biometric authentication
+ * Perform a biometric authentication challenge.
+ *
+ * Returns true when the OS biometric prompt succeeds, false otherwise.
+ * The wallet password is never stored or returned by this function; callers
+ * must obtain the password through a separate, explicit user input.
  */
-export async function getPasswordWithBiometrics(): Promise<string | null> {
-  if (!isBiometricEnabled()) return null;
+export async function getPasswordWithBiometrics(): Promise<boolean> {
+  if (!isBiometricEnabled()) return false;
 
   const authResult = await authenticateWithBiometrics('Authenticate to unlock your wallet');
-  if (!authResult.success) return null;
-
-  const encoded = localStorage.getItem(BIOMETRIC_ENCRYPTED_PASSWORD_KEY);
-  if (!encoded) return null;
-
-  try {
-    return atob(encoded);
-  } catch {
-    return null;
-  }
+  return authResult.success;
 }
 
 /**

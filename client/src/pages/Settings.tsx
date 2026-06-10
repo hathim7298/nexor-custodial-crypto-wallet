@@ -77,10 +77,7 @@ export default function Settings() {
 
   const handleBiometricToggle = async (enabled: boolean) => {
     if (enabled) {
-      // User needs to enter their wallet password to enable biometrics
-      const password = prompt("Enter your wallet password to enable biometric unlock:");
-      if (!password) return;
-      enableBiometric(password);
+      enableBiometric();
       setBiometricOn(true);
       toast.success(`${biometricType} unlock enabled`);
     } else {
@@ -187,8 +184,8 @@ export default function Settings() {
               </div>
             )}
             <p className="text-xs text-gray-500">
-              When enabled, you can unlock your wallet using biometric authentication instead of typing your password.
-              Your password is securely stored on-device and protected by the device&apos;s secure enclave.
+              When enabled, biometric authentication verifies your identity before you enter your wallet password.
+              Your wallet password is never stored by this feature; you must still enter it to decrypt your wallet.
             </p>
           </CardContent>
         </Card>

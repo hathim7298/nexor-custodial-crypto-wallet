@@ -400,28 +400,21 @@ export default function Dashboard() {
                   onClick={async () => {
                     try {
                       setIsProcessing(true);
-                      const storedPw = await getPasswordWithBiometrics();
-                      if (!storedPw) {
+                      const verified = await getPasswordWithBiometrics();
+                      if (!verified) {
                         toast.error("Biometric authentication cancelled");
                         return;
                       }
-                      const encrypted = getEncryptedWallet();
-                      if (!encrypted) return;
-                      const decrypted = await decryptMnemonic(encrypted, storedPw);
-                      const addrs = await deriveAddresses(decrypted);
-                      setAddresses(addrs);
-                      setMnemonic(decrypted);
-                      setWalletState("unlocked");
-                      toast.success("Wallet unlocked with biometrics!");
+                      toast.info("Identity verified. Enter your password to decrypt your wallet.");
                     } catch {
-                      toast.error("Biometric unlock failed. Please use password.");
+                      toast.error("Biometric authentication failed. Please use your password.");
                     } finally {
                       setIsProcessing(false);
                     }
                   }}
                   className="w-full border-neon-purple/30 text-neon-purple hover:bg-neon-purple/10"
                 >
-                  <Fingerprint className="w-4 h-4 mr-2" /> Unlock with Biometrics
+                  <Fingerprint className="w-4 h-4 mr-2" /> Verify Identity with Biometrics
                 </Button>
               )}
               <Button
