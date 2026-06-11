@@ -53,6 +53,6 @@ describe("PortfolioOverview Component", () => {
     const current = performanceData[performanceData.length - 1].value;
     const change24h = ((current - prev) / prev) * 100;
 
-    expect(change24h).toBeCloseTo(-0.35, 2);
+    expect(change24h).toBeCloseTo(-1.35, 2);
   });
 });

@@ -1,6 +1,9 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach } from "vitest";
+import { render, cleanup } from "@testing-library/react";
 import LazyPriceChart from "../LazyPriceChart";
+
+afterEach(cleanup);
 
 describe("LazyPriceChart", () => {
   const mockData: [number, number][] = [

@@ -26,6 +26,7 @@ export default defineConfig({
       "server/**/*.spec.ts",
       "client/src/lib/**/*.test.{ts,tsx}",
       "client/src/pages/**/*.test.{ts,tsx}",
+      "client/src/components/**/*.test.{ts,tsx}",
     ],
   },
 });
