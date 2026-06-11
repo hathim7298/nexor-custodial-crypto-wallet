@@ -302,6 +302,25 @@ export async function deletePgSession(token: string): Promise<void> {
 }
 
 /**
+ * Extends the expiry of a still-valid session (sliding expiry). Only updates
+ * rows whose `expires_at` is still in the future, so an already-expired/revoked
+ * session cannot be silently resurrected. Returns the updated row, or undefined
+ * if no matching active session was found.
+ */
+export async function extendPgSession(
+  token: string,
+  expiresAt: Date
+): Promise<PgSession | undefined> {
+  const db = getPgDb();
+  const rows = await db
+    .update(pgSessions)
+    .set({ expiresAt })
+    .where(and(eq(pgSessions.token, token), gt(pgSessions.expiresAt, new Date())))
+    .returning();
+  return rows[0];
+}
+
+/**
  * Deletes all sessions whose `expires_at` is in the past.
  * Safe to call at startup and on a recurring interval.
  * Returns the number of rows deleted.

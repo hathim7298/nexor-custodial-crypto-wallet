@@ -1,4 +1,4 @@
-import { COOKIE_NAME } from "@shared/const";
+import { COOKIE_NAME, PASSWORD_SESSION_TTL_MS } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
@@ -114,13 +114,12 @@ export const appRouter = router({
           });
         }
 
-        // 4. Create a PG session record (30-day TTL).
-        const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+        // 4. Create a PG session record (sliding TTL, extended on use).
         const sessionToken = nanoid(48);
         await createPgSession({
           userId: pgUser.id,
           token: sessionToken,
-          expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+          expiresAt: new Date(Date.now() + PASSWORD_SESSION_TTL_MS),
         });
 
         // 5. Issue a signed JWT that embeds the PG session token.
@@ -128,14 +127,14 @@ export const appRouter = router({
           openId: mysqlUser.openId,
           name: mysqlUser.name ?? pgUser.name ?? input.email.split("@")[0],
           pgSessionToken: sessionToken,
-          expiresInMs: SESSION_TTL_MS,
+          expiresInMs: PASSWORD_SESSION_TTL_MS,
         });
 
         // 6. Set the session cookie.
         const cookieOptions = getSessionCookieOptions(ctx.req);
         ctx.res.cookie(COOKIE_NAME, jwt, {
           ...cookieOptions,
-          maxAge: SESSION_TTL_MS,
+          maxAge: PASSWORD_SESSION_TTL_MS,
         });
 
         return { success: true };

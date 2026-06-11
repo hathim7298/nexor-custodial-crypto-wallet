@@ -1,12 +1,19 @@
-import { AXIOS_TIMEOUT_MS, COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
+import {
+  AXIOS_TIMEOUT_MS,
+  COOKIE_NAME,
+  ONE_YEAR_MS,
+  PASSWORD_SESSION_TTL_MS,
+  SESSION_RENEWAL_THRESHOLD_RATIO,
+} from "@shared/const";
 import { ForbiddenError } from "@shared/_core/errors";
 import axios, { type AxiosInstance } from "axios";
 import { parse as parseCookieHeader } from "cookie";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
-import { getPgSessionByToken } from "../pgDb";
+import { extendPgSession, getPgSessionByToken } from "../pgDb";
+import { getSessionCookieOptions } from "./cookies";
 import { ENV } from "./env";
 import type {
   ExchangeTokenRequest,
@@ -307,7 +314,59 @@ class SDKServer {
     } as GetUserInfoWithJwtResponse;
   }
 
-  async authenticateRequest(req: Request): Promise<AuthenticatedUser> {
+  /**
+   * Renews a DB-backed password session using sliding expiry. When the
+   * remaining lifetime drops below the configured threshold, the `sessions`
+   * row's `expires_at` is pushed out by a full TTL, a fresh JWT is signed with
+   * the new expiry, and the session cookie is updated on the response.
+   * No-ops (and never throws) if the session can't be extended.
+   */
+  private async maybeRenewPasswordSession(
+    session: { openId: string; appId: string; name: string; pgSessionToken: string },
+    pgSession: { expiresAt: Date },
+    req: Request,
+    res: Response
+  ): Promise<void> {
+    try {
+      const now = Date.now();
+      const remainingMs = new Date(pgSession.expiresAt).getTime() - now;
+      const renewalThresholdMs =
+        PASSWORD_SESSION_TTL_MS * SESSION_RENEWAL_THRESHOLD_RATIO;
+
+      if (remainingMs > renewalThresholdMs) {
+        return;
+      }
+
+      const newExpiresAt = new Date(now + PASSWORD_SESSION_TTL_MS);
+      const extended = await extendPgSession(session.pgSessionToken, newExpiresAt);
+      if (!extended) {
+        return;
+      }
+
+      const jwt = await this.signSession(
+        {
+          openId: session.openId,
+          appId: session.appId,
+          name: session.name,
+          pgSessionToken: session.pgSessionToken,
+        },
+        { expiresInMs: PASSWORD_SESSION_TTL_MS }
+      );
+
+      res.cookie(COOKIE_NAME, jwt, {
+        ...getSessionCookieOptions(req),
+        maxAge: PASSWORD_SESSION_TTL_MS,
+      });
+    } catch (error) {
+      // Renewal is best-effort — a failure must never break authentication.
+      console.warn("[Auth] Session renewal failed", String(error));
+    }
+  }
+
+  async authenticateRequest(
+    req: Request,
+    res?: Response
+  ): Promise<AuthenticatedUser> {
     // Regular authentication flow
     const cookies = this.parseCookies(req.headers.cookie);
     const sessionCookie = cookies.get(COOKIE_NAME);
@@ -323,6 +382,16 @@ class SDKServer {
       const pgSession = await getPgSessionByToken(session.pgSessionToken);
       if (!pgSession) {
         throw ForbiddenError("Session has been revoked");
+      }
+
+      // Sliding expiry: extend the session when it nears the end of its TTL.
+      if (res) {
+        await this.maybeRenewPasswordSession(
+          { ...session, pgSessionToken: session.pgSessionToken },
+          pgSession,
+          req,
+          res
+        );
       }
     }
 
