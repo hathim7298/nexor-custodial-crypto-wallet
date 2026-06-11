@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,16 @@ export default function LoginPage() {
   const [twoFACode, setTwoFACode] = useState("");
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("expired") === "1") {
+      setSessionExpired(true);
+      toast.info("Your session expired. Please sign in again.");
+    }
+  }, []);
 
   const loginMutation = trpc.auth.loginWithPassword.useMutation();
   const verify2FAMutation = trpc.auth.verify2FA.useMutation();
@@ -99,6 +109,15 @@ export default function LoginPage() {
         </CardHeader>
 
         <CardContent className="space-y-4">
+          {step === "credentials" && sessionExpired && (
+            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+              <p className="text-sm text-amber-500">
+                Your session expired. Please sign in again to continue.
+              </p>
+            </div>
+          )}
+
           {step === "credentials" && (
             <form onSubmit={handleLogin} className="space-y-4">
               {/* Email Input */}
