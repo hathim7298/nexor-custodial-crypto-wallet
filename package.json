@@ -141,7 +141,7 @@
     "vite-plugin-manus-runtime": "^0.0.57",
     "vitest": "^3.2.6"
   },
-  "packageManager": "pnpm@10.4.1+sha512.c753b6c3ad7afa13af388fa6d808035a008e30ea9993f58c6663e2bc5ff21679aa834db094987129aa4d488b86df57f7b634981b2f827cdcacc698cc0cfb88af",
+  "packageManager": "pnpm@10.34.2+sha512.9ae7e3fe477c52bbce1ddc8aa196ff243ed4b48f1ceaa7455820adfa7a48b5f57e817ed2d20e5f3c2c3646dfedba360567693e534572dccd252fb2eb8b7c044c",
   "pnpm": {
     "patchedDependencies": {
       "wouter@3.7.1": "patches/wouter@3.7.1.patch"
@@ -151,8 +151,8 @@
       "dompurify": "3.4.0",
       "tar": "7.5.11",
       "mermaid": "11.15.0",
-      "lodash": "4.17.23",
-      "lodash-es": "4.17.23",
+      "lodash": "4.18.1",
+      "lodash-es": "4.18.1",
       "qs": "6.15.2",
       "picomatch": "4.0.4",
       "follow-redirects": "1.16.0",
