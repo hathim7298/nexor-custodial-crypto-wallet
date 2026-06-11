@@ -5,3 +5,4 @@
 - [manus-storage static assets](manus-storage-assets.md) — /manus-storage/* needs Forge creds; for static brand images (logo) copy into client/public and reference locally.
 - [DB layer split](db-layer-split.md) — server/db.ts (mysql2) is dead against the Postgres DATABASE_URL; live data is in pgDb.ts + db/schema.sql; port features there, not to db.ts.
 - [Dependency audit gotchas](dependency-audit.md) — osv fix version may be a deprecated npm "bad release" (check before pinning); pnpm toolchain is corepack/packageManager-driven, not the devDep.
+- [Vitest client setup](vitest-client-setup.md) — suite is server-only by default; client tests need esbuild jsx:automatic + per-file jsdom docblock; don't widen glob to all of client/ (broken tests).
