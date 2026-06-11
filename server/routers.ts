@@ -2,10 +2,36 @@ import { COOKIE_NAME, PASSWORD_SESSION_TTL_MS } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
+import type { TrpcContext } from "./_core/context";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { nanoid } from "nanoid";
 import {
+  upsertUser,
+  getUserByEmail,
+  getUserByOpenId,
+} from "./db"
+import { getIntegrationStatus, lookupEthTransaction, getUSDCPrice } from "./integrations";
+import { sendTradeConfirmationEmail, sendKycStatusEmail, sendComplianceAlertEmail } from "./emailNotifications";
+import { validatePassword, hashPassword, verifyPassword } from "./authUtils";
+import {
+  getPgPosts,
+  createPgPost,
+  deletePgPost,
+  getPgPostById,
+  getPgUsers,
+  getPgUserById,
+  ensurePgUser,
+  getPgUserByEmail,
+  setupAccountInPgTransaction,
+  createPgSession,
+  deletePgSession,
+  createInviteCode,
+  validateInviteCode,
+  claimInviteCode,
+  deactivateInviteCode,
+  getAllInviteCodes,
+  getInviteCodeByCode,
   getUserComplianceStatus,
   submitTaxHash,
   isUserBlocked,
@@ -37,14 +63,7 @@ import {
   deactivateDeviceToken,
   getActiveTokensForUser,
   getAllActiveTokens,
-  upsertUser,
-  getUserByEmail,
-  getUserByOpenId,
-} from "./db"
-import { getIntegrationStatus, lookupEthTransaction, getUSDCPrice } from "./integrations";
-import { sendTradeConfirmationEmail, sendKycStatusEmail, sendComplianceAlertEmail } from "./emailNotifications";
-import { validatePassword, hashPassword, verifyPassword } from "./authUtils";
-import { getPgPosts, createPgPost, deletePgPost, getPgPostById, getPgUsers, ensurePgUser, getPgUserByEmail, setupAccountInPgTransaction, createPgSession, deletePgSession, createInviteCode, validateInviteCode, claimInviteCode, deactivateInviteCode, getAllInviteCodes, getInviteCodeByCode } from "./pgDb";
+} from "./pgDb";
 import { sdk } from "./_core/sdk";
 import { parse as parseCookies } from "cookie";
 
@@ -55,6 +74,26 @@ const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
   }
   return next({ ctx });
 });
+
+// Resolve the authenticated user to their PostgreSQL `users` row id.
+//
+// `ctx.user.id` is the legacy auth-store id, which is NOT the same as the
+// `users.id` in the live PostgreSQL feature schema (the two stores are linked
+// only by the shared `openId`/`email`). All feature tables (KYC, balances,
+// trades, notifications, device tokens) are keyed by the PG `users.id`, so every
+// self-service procedure must translate the auth identity into the PG id first.
+// `ensurePgUser` resolves by email and lazily creates the row if missing,
+// guaranteeing a stable, consistent id across submit/admin-review/read flows.
+async function resolvePgUserId(ctx: { user: NonNullable<TrpcContext["user"]> }): Promise<number> {
+  if (!ctx.user.email) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Your account has no email on file, which is required for this action.",
+    });
+  }
+  const pgUser = await ensurePgUser({ email: ctx.user.email, name: ctx.user.name });
+  return pgUser.id;
+}
 
 export const appRouter = router({
   system: systemRouter,
@@ -304,8 +343,9 @@ export const appRouter = router({
   // KYC system
   kyc: router({
     getStatus: protectedProcedure.query(async ({ ctx }) => {
-      const kycStatus = await getUserKycStatus(ctx.user.id);
-      const submission = await getUserKyc(ctx.user.id);
+      const pgUserId = await resolvePgUserId(ctx);
+      const kycStatus = await getUserKycStatus(pgUserId);
+      const submission = await getUserKyc(pgUserId);
       return { kycStatus, submission };
     }),
 
@@ -320,8 +360,9 @@ export const appRouter = router({
         idNumber: z.string().min(3).max(64),
       }))
       .mutation(async ({ input, ctx }) => {
+        const pgUserId = await resolvePgUserId(ctx);
         // Check if user already has a pending or approved KYC
-        const currentStatus = await getUserKycStatus(ctx.user.id);
+        const currentStatus = await getUserKycStatus(pgUserId);
         if (currentStatus === "pending") {
           throw new TRPCError({ code: "CONFLICT", message: "KYC already submitted and pending review." });
         }
@@ -330,7 +371,7 @@ export const appRouter = router({
         }
 
         await submitKyc({
-          userId: ctx.user.id,
+          userId: pgUserId,
           fullName: input.fullName,
           dateOfBirth: input.dateOfBirth,
           country: input.country,
@@ -457,25 +498,17 @@ export const appRouter = router({
     approveKyc: adminProcedure
       .input(z.object({ submissionId: z.number().int() }))
       .mutation(async ({ input, ctx }) => {
-        await approveKyc(input.submissionId, ctx.user.openId);
+        const { userId } = await approveKyc(input.submissionId, ctx.user.openId);
         // Auto-notify user
         try {
-          const db = await import("./db").then(m => m.getDb());
-          if (db) {
-            const { kycSubmissions, users } = await import("../drizzle/schema");
-            const { eq } = await import("drizzle-orm");
-            const sub = await db.select().from(kycSubmissions).where(eq(kycSubmissions.id, input.submissionId)).limit(1);
-            if (sub.length) {
-              await createNotification({ userId: sub[0].userId, title: "KYC Approved", message: "Your identity verification has been approved. You now have full access to Nexor Wallet.", type: "kyc", link: "/dashboard" });
-              
-              // Send approval email
-              const user = await db.select().from(users).where(eq(users.id, sub[0].userId)).limit(1);
-              if (user.length && user[0].email) {
-                sendKycStatusEmail(user[0].email, user[0].name || "User", "approved").catch((err) => {
-                  console.error("[Email] Failed to send KYC approval email:", err);
-                });
-              }
-            }
+          await createNotification({ userId, title: "KYC Approved", message: "Your identity verification has been approved. You now have full access to Nexor Wallet.", type: "kyc", link: "/dashboard" });
+
+          // Send approval email
+          const user = await getPgUserById(userId);
+          if (user && user.email) {
+            sendKycStatusEmail(user.email, user.name || "User", "approved").catch((err) => {
+              console.error("[Email] Failed to send KYC approval email:", err);
+            });
           }
         } catch {}
         return { success: true };
@@ -487,25 +520,17 @@ export const appRouter = router({
         reason: z.string().min(1),
       }))
       .mutation(async ({ input, ctx }) => {
-        await rejectKyc(input.submissionId, ctx.user.openId, input.reason);
+        const { userId } = await rejectKyc(input.submissionId, ctx.user.openId, input.reason);
         // Auto-notify user
         try {
-          const db = await import("./db").then(m => m.getDb());
-          if (db) {
-            const { kycSubmissions, users } = await import("../drizzle/schema");
-            const { eq } = await import("drizzle-orm");
-            const sub = await db.select().from(kycSubmissions).where(eq(kycSubmissions.id, input.submissionId)).limit(1);
-            if (sub.length) {
-              await createNotification({ userId: sub[0].userId, title: "KYC Rejected", message: `Your identity verification was rejected. Reason: ${input.reason}. Please resubmit.`, type: "kyc", link: "/kyc" });
-              
-              // Send rejection email
-              const user = await db.select().from(users).where(eq(users.id, sub[0].userId)).limit(1);
-              if (user.length && user[0].email) {
-                sendKycStatusEmail(user[0].email, user[0].name || "User", "rejected", input.reason).catch((err) => {
-                  console.error("[Email] Failed to send KYC rejection email:", err);
-                });
-              }
-            }
+          await createNotification({ userId, title: "KYC Rejected", message: `Your identity verification was rejected. Reason: ${input.reason}. Please resubmit.`, type: "kyc", link: "/kyc" });
+
+          // Send rejection email
+          const user = await getPgUserById(userId);
+          if (user && user.email) {
+            sendKycStatusEmail(user.email, user.name || "User", "rejected", input.reason).catch((err) => {
+              console.error("[Email] Failed to send KYC rejection email:", err);
+            });
           }
         } catch {}
         return { success: true };
@@ -548,11 +573,11 @@ export const appRouter = router({
   // User balance (for customer dashboard)
   balance: router({
     myBalances: protectedProcedure.query(async ({ ctx }) => {
-      return getUserBalances(ctx.user.id);
+      return getUserBalances(await resolvePgUserId(ctx));
     }),
 
     myTransactions: protectedProcedure.query(async ({ ctx }) => {
-      return getBalanceTransactions(ctx.user.id);
+      return getBalanceTransactions(await resolvePgUserId(ctx));
     }),
   }),
 
@@ -567,8 +592,9 @@ export const appRouter = router({
         price: z.string().min(1),
       }))
       .mutation(async ({ input, ctx }) => {
+        const pgUserId = await resolvePgUserId(ctx);
         // ── 1. Compliance block check ─────────────────────────────────────────
-        const blocked = await isUserBlocked(ctx.user.id);
+        const blocked = await isUserBlocked(pgUserId);
         if (blocked) {
           throw new TRPCError({
             code: "FORBIDDEN",
@@ -577,7 +603,7 @@ export const appRouter = router({
         }
 
         // ── 2. KYC check ──────────────────────────────────────────────────────
-        const kycStatus = await getUserKycStatus(ctx.user.id);
+        const kycStatus = await getUserKycStatus(pgUserId);
         if (kycStatus !== "approved") {
           throw new TRPCError({ code: "FORBIDDEN", message: "KYC verification required before trading." });
         }
@@ -657,7 +683,7 @@ export const appRouter = router({
         // ── 6. Atomic balance debit + credit + trade record ───────────────────
         try {
           await executeTradeAtomic({
-            userId: ctx.user.id,
+            userId: pgUserId,
             openId: ctx.user.openId,
             side: input.side,
             baseCoin,
@@ -676,7 +702,7 @@ export const appRouter = router({
         // Auto-notify user of trade execution
         try {
           await createNotification({
-            userId: ctx.user.id,
+            userId: pgUserId,
             title: `Trade Executed: ${input.side.toUpperCase()} ${baseCoin}`,
             message: `${input.side === "buy" ? "Bought" : "Sold"} ${input.amount} ${baseCoin} at $${serverPrice.toFixed(2)} for $${Number(total).toFixed(2)} ${quoteCoin}.`,
             type: "trade",
@@ -704,14 +730,14 @@ export const appRouter = router({
       }),
 
     history: protectedProcedure.query(async ({ ctx }) => {
-      return getUserTrades(ctx.user.id);
+      return getUserTrades(await resolvePgUserId(ctx));
     }),
   }),
 
   // Tax compliance
   compliance: router({
     getStatus: protectedProcedure.query(async ({ ctx }) => {
-      const status = await getUserComplianceStatus(ctx.user.id);
+      const status = await getUserComplianceStatus(await resolvePgUserId(ctx));
       return status || {
         taxStatus: "pending" as const,
         taxAmount: null,
@@ -726,7 +752,7 @@ export const appRouter = router({
         hash: z.string().regex(/^0x[a-fA-F0-9]{64}$/, "Invalid transaction hash format"),
       }))
       .mutation(async ({ input, ctx }) => {
-        const result = await submitTaxHash(ctx.user.id, input.hash);
+        const result = await submitTaxHash(await resolvePgUserId(ctx), input.hash);
         if (!result.success) {
           if (result.code === 409) {
             throw new TRPCError({ code: "CONFLICT", message: result.error });
@@ -737,7 +763,7 @@ export const appRouter = router({
       }),
 
     withdraw: protectedProcedure.mutation(async ({ ctx }) => {
-      const blocked = await isUserBlocked(ctx.user.id);
+      const blocked = await isUserBlocked(await resolvePgUserId(ctx));
       if (blocked) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -754,22 +780,17 @@ export const appRouter = router({
       }))
       .mutation(async ({ input }) => {
         await blockUser(input.userId, input.reason);
-        
+
         // Send compliance alert email
         try {
-          const db = await import("./db").then(m => m.getDb());
-          if (db) {
-            const { users } = await import("../drizzle/schema");
-            const { eq } = await import("drizzle-orm");
-            const user = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
-            if (user.length && user[0].email) {
-              sendComplianceAlertEmail(user[0].email, user[0].name || "User", input.reason).catch((err) => {
-                console.error("[Email] Failed to send compliance alert:", err);
-              });
-            }
+          const user = await getPgUserById(input.userId);
+          if (user && user.email) {
+            sendComplianceAlertEmail(user.email, user.name || "User", input.reason).catch((err) => {
+              console.error("[Email] Failed to send compliance alert:", err);
+            });
           }
         } catch {}
-        
+
         return { success: true, message: "User blocked" };
       }),
 
@@ -822,24 +843,24 @@ export const appRouter = router({
   // Notifications
   notifications: router({
     list: protectedProcedure.query(async ({ ctx }) => {
-      const items = await getUserNotifications(ctx.user.id);
+      const items = await getUserNotifications(await resolvePgUserId(ctx));
       return items;
     }),
 
     unreadCount: protectedProcedure.query(async ({ ctx }) => {
-      const count = await getUnreadNotificationCount(ctx.user.id);
+      const count = await getUnreadNotificationCount(await resolvePgUserId(ctx));
       return { count };
     }),
 
     markRead: protectedProcedure
       .input(z.object({ notificationId: z.number().int().positive() }))
       .mutation(async ({ input, ctx }) => {
-        await markNotificationRead(input.notificationId, ctx.user.id);
+        await markNotificationRead(input.notificationId, await resolvePgUserId(ctx));
         return { success: true };
       }),
 
     markAllRead: protectedProcedure.mutation(async ({ ctx }) => {
-      await markAllNotificationsRead(ctx.user.id);
+      await markAllNotificationsRead(await resolvePgUserId(ctx));
       return { success: true };
     }),
   }),
@@ -852,19 +873,19 @@ export const appRouter = router({
         platform: z.enum(["android", "ios", "web"]),
       }))
       .mutation(async ({ input, ctx }) => {
-        await registerDeviceToken(ctx.user.id, input.token, input.platform);
+        await registerDeviceToken(await resolvePgUserId(ctx), input.token, input.platform);
         return { success: true };
       }),
 
     deactivate: protectedProcedure
       .input(z.object({ token: z.string().min(1) }))
       .mutation(async ({ input, ctx }) => {
-        await deactivateDeviceToken(ctx.user.id, input.token);
+        await deactivateDeviceToken(await resolvePgUserId(ctx), input.token);
         return { success: true };
       }),
 
     myTokens: protectedProcedure.query(async ({ ctx }) => {
-      return getActiveTokensForUser(ctx.user.id);
+      return getActiveTokensForUser(await resolvePgUserId(ctx));
     }),
   }),
 

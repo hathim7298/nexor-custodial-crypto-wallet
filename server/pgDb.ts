@@ -9,6 +9,7 @@ import {
   timestamp,
   boolean,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { eq, lt, gt, and, desc, sql } from "drizzle-orm";
 
@@ -20,6 +21,19 @@ export const pgUsers = pgTable("users", {
   email: varchar("email", { length: 320 }).notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   openId: varchar("open_id", { length: 64 }),
+  // Role / login metadata
+  role: varchar("role", { length: 16 }).notNull().default("user"),
+  loginMethod: varchar("login_method", { length: 64 }),
+  // KYC status reflected on the user record
+  kycStatus: varchar("kyc_status", { length: 16 }).notNull().default("none"),
+  // Tax / compliance state
+  taxStatus: varchar("tax_status", { length: 16 }).notNull().default("pending"),
+  taxAmount: varchar("tax_amount", { length: 64 }),
+  taxCustodialAddress: varchar("tax_custodial_address", { length: 128 }),
+  taxHash: varchar("tax_hash", { length: 128 }),
+  complianceStatus: varchar("compliance_status", { length: 16 })
+    .notNull()
+    .default("cleared"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -79,8 +93,141 @@ export const pgInviteCodes = pgTable("invite_codes", {
     .defaultNow(),
 });
 
+// KYC submissions — identity verification records.
+export const pgKycSubmissions = pgTable("kyc_submissions", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  fullName: varchar("full_name", { length: 255 }).notNull(),
+  dateOfBirth: varchar("date_of_birth", { length: 10 }).notNull(),
+  country: varchar("country", { length: 100 }).notNull(),
+  address: text("address"),
+  phone: varchar("phone", { length: 32 }),
+  idType: varchar("id_type", { length: 32 }).notNull(),
+  idNumber: varchar("id_number", { length: 64 }).notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("pending"),
+  rejectionReason: text("rejection_reason"),
+  submittedAt: timestamp("submitted_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewedBy: varchar("reviewed_by", { length: 64 }),
+});
+
+// Wallet balances — balance per user per chain.
+export const pgWalletBalances = pgTable(
+  "wallet_balances",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    chainId: varchar("chain_id", { length: 32 }).notNull(),
+    symbol: varchar("symbol", { length: 16 }).notNull(),
+    balance: varchar("balance", { length: 64 }).notNull().default("0"),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("idx_wallet_balances_user_chain").on(t.userId, t.chainId),
+  ]
+);
+
+// Balance transactions — audit log of all balance changes.
+export const pgBalanceTransactions = pgTable("balance_transactions", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  chainId: varchar("chain_id", { length: 32 }).notNull(),
+  symbol: varchar("symbol", { length: 16 }).notNull(),
+  amount: varchar("amount", { length: 64 }).notNull(),
+  type: varchar("type", { length: 16 }).notNull(),
+  note: text("note"),
+  createdBy: varchar("created_by", { length: 64 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+// Trades — buy/sell trades executed by users.
+export const pgTrades = pgTable("trades", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  side: varchar("side", { length: 8 }).notNull(),
+  baseCoin: varchar("base_coin", { length: 16 }).notNull(),
+  quoteCoin: varchar("quote_coin", { length: 16 }).notNull(),
+  amount: varchar("amount", { length: 64 }).notNull(),
+  price: varchar("price", { length: 64 }).notNull(),
+  total: varchar("total", { length: 64 }).notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("completed"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+// Notifications — in-app notifications (userId = 0 means broadcast to all).
+export const pgNotifications = pgTable("notifications", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  message: text("message").notNull(),
+  type: varchar("type", { length: 16 }).notNull().default("info"),
+  isRead: boolean("is_read").notNull().default(false),
+  link: varchar("link", { length: 512 }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+// Per-user read receipts for broadcast notifications (userId = 0).
+export const pgNotificationReads = pgTable(
+  "notification_reads",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    notificationId: integer("notification_id").notNull(),
+    readAt: timestamp("read_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_notification_reads_user_notif").on(
+      t.userId,
+      t.notificationId
+    ),
+  ]
+);
+
+// Device tokens — FCM push notification tokens per user.
+export const pgDeviceTokens = pgTable("device_tokens", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  token: varchar("token", { length: 512 }).notNull(),
+  platform: varchar("platform", { length: 16 }).notNull(),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export type PgUser = typeof pgUsers.$inferSelect;
 export type InsertPgUser = typeof pgUsers.$inferInsert;
+export type PgKycSubmission = typeof pgKycSubmissions.$inferSelect;
+export type InsertPgKycSubmission = typeof pgKycSubmissions.$inferInsert;
+export type PgWalletBalance = typeof pgWalletBalances.$inferSelect;
+export type InsertPgWalletBalance = typeof pgWalletBalances.$inferInsert;
+export type PgBalanceTransaction = typeof pgBalanceTransactions.$inferSelect;
+export type InsertPgBalanceTransaction =
+  typeof pgBalanceTransactions.$inferInsert;
+export type PgTrade = typeof pgTrades.$inferSelect;
+export type InsertPgTrade = typeof pgTrades.$inferInsert;
+export type PgNotification = typeof pgNotifications.$inferSelect;
+export type InsertPgNotification = typeof pgNotifications.$inferInsert;
+export type PgNotificationRead = typeof pgNotificationReads.$inferSelect;
+export type InsertPgNotificationRead =
+  typeof pgNotificationReads.$inferInsert;
+export type PgDeviceToken = typeof pgDeviceTokens.$inferSelect;
+export type InsertPgDeviceToken = typeof pgDeviceTokens.$inferInsert;
 export type PgSession = typeof pgSessions.$inferSelect;
 export type InsertPgSession = typeof pgSessions.$inferInsert;
 export type PgPost = typeof pgPosts.$inferSelect;
@@ -519,4 +666,751 @@ export async function deactivateInviteCode(code: string): Promise<void> {
 export async function getAllInviteCodes(): Promise<PgInviteCode[]> {
   const db = getPgDb();
   return db.select().from(pgInviteCodes).orderBy(desc(pgInviteCodes.createdAt));
+}
+
+// ── User management (admin) ──────────────────────────────────────────────────
+
+export async function getAllUsers() {
+  const db = getPgDb();
+  return db
+    .select({
+      id: pgUsers.id,
+      openId: pgUsers.openId,
+      name: pgUsers.name,
+      email: pgUsers.email,
+      role: pgUsers.role,
+      createdAt: pgUsers.createdAt,
+    })
+    .from(pgUsers)
+    .orderBy(desc(pgUsers.createdAt));
+}
+
+// ── Tax / compliance helpers ─────────────────────────────────────────────────
+
+export async function getUserComplianceStatus(userId: number) {
+  const db = getPgDb();
+  const rows = await db
+    .select({
+      taxStatus: pgUsers.taxStatus,
+      taxAmount: pgUsers.taxAmount,
+      taxCustodialAddress: pgUsers.taxCustodialAddress,
+      taxHash: pgUsers.taxHash,
+      complianceStatus: pgUsers.complianceStatus,
+    })
+    .from(pgUsers)
+    .where(eq(pgUsers.id, userId))
+    .limit(1);
+  return rows[0];
+}
+
+export async function submitTaxHash(
+  userId: number,
+  hash: string
+): Promise<{ success: boolean; error?: string; code?: number }> {
+  const db = getPgDb();
+  const rows = await db
+    .select()
+    .from(pgUsers)
+    .where(eq(pgUsers.id, userId))
+    .limit(1);
+  if (!rows.length) return { success: false, error: "User not found", code: 404 };
+
+  const currentUser = rows[0];
+  // State machine: only allow submission while still pending.
+  if (currentUser.taxStatus === "submitted") {
+    return { success: false, error: "Hash already submitted. Cannot resubmit.", code: 409 };
+  }
+  if (currentUser.taxStatus === "settled") {
+    return { success: false, error: "Compliance already settled.", code: 409 };
+  }
+
+  await db
+    .update(pgUsers)
+    .set({ taxHash: hash, taxStatus: "submitted" })
+    .where(eq(pgUsers.id, userId));
+
+  return { success: true };
+}
+
+export async function isUserBlocked(userId: number): Promise<boolean> {
+  const db = getPgDb();
+  const rows = await db
+    .select({ complianceStatus: pgUsers.complianceStatus })
+    .from(pgUsers)
+    .where(eq(pgUsers.id, userId))
+    .limit(1);
+  return rows.length > 0 && rows[0].complianceStatus === "blocked";
+}
+
+export async function blockUser(userId: number, _reason: string): Promise<void> {
+  const db = getPgDb();
+  await db
+    .update(pgUsers)
+    .set({ complianceStatus: "blocked" })
+    .where(eq(pgUsers.id, userId));
+}
+
+export async function unblockUser(userId: number): Promise<void> {
+  const db = getPgDb();
+  await db
+    .update(pgUsers)
+    .set({ complianceStatus: "cleared" })
+    .where(eq(pgUsers.id, userId));
+}
+
+// ── Balance helpers ──────────────────────────────────────────────────────────
+
+export async function getUserBalances(userId: number): Promise<PgWalletBalance[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgWalletBalances)
+    .where(eq(pgWalletBalances.userId, userId));
+}
+
+export async function addBalance(
+  userId: number,
+  chainId: string,
+  symbol: string,
+  amount: string,
+  note: string | null,
+  adminOpenId: string
+): Promise<void> {
+  const db = getPgDb();
+
+  const existing = await db
+    .select()
+    .from(pgWalletBalances)
+    .where(
+      and(eq(pgWalletBalances.userId, userId), eq(pgWalletBalances.chainId, chainId))
+    )
+    .limit(1);
+
+  if (existing.length > 0) {
+    const newBalance = (parseFloat(existing[0].balance) + parseFloat(amount)).toString();
+    await db
+      .update(pgWalletBalances)
+      .set({ balance: newBalance, updatedAt: new Date() })
+      .where(
+        and(eq(pgWalletBalances.userId, userId), eq(pgWalletBalances.chainId, chainId))
+      );
+  } else {
+    await db
+      .insert(pgWalletBalances)
+      .values({ userId, chainId, symbol, balance: amount });
+  }
+
+  await db.insert(pgBalanceTransactions).values({
+    userId,
+    chainId,
+    symbol,
+    amount,
+    type: "credit",
+    note,
+    createdBy: adminOpenId,
+  });
+}
+
+export async function debitBalance(
+  userId: number,
+  chainId: string,
+  symbol: string,
+  amount: string,
+  note: string | null,
+  adminOpenId: string
+): Promise<void> {
+  const db = getPgDb();
+
+  const existing = await db
+    .select()
+    .from(pgWalletBalances)
+    .where(
+      and(eq(pgWalletBalances.userId, userId), eq(pgWalletBalances.chainId, chainId))
+    )
+    .limit(1);
+
+  if (!existing.length) throw new Error("No balance record found for this chain");
+
+  const currentBalance = parseFloat(existing[0].balance);
+  const debitAmount = parseFloat(amount);
+  if (debitAmount > currentBalance) throw new Error("Insufficient balance");
+
+  const newBalance = (currentBalance - debitAmount).toString();
+  await db
+    .update(pgWalletBalances)
+    .set({ balance: newBalance, updatedAt: new Date() })
+    .where(
+      and(eq(pgWalletBalances.userId, userId), eq(pgWalletBalances.chainId, chainId))
+    );
+
+  await db.insert(pgBalanceTransactions).values({
+    userId,
+    chainId,
+    symbol,
+    amount,
+    type: "debit",
+    note,
+    createdBy: adminOpenId,
+  });
+}
+
+export async function getBalanceTransactions(
+  userId: number
+): Promise<PgBalanceTransaction[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgBalanceTransactions)
+    .where(eq(pgBalanceTransactions.userId, userId))
+    .orderBy(desc(pgBalanceTransactions.createdAt));
+}
+
+export async function getAllBalancesWithUsers() {
+  const db = getPgDb();
+  return db
+    .select({
+      balanceId: pgWalletBalances.id,
+      userId: pgWalletBalances.userId,
+      chainId: pgWalletBalances.chainId,
+      symbol: pgWalletBalances.symbol,
+      balance: pgWalletBalances.balance,
+      userName: pgUsers.name,
+      userEmail: pgUsers.email,
+    })
+    .from(pgWalletBalances)
+    .innerJoin(pgUsers, eq(pgWalletBalances.userId, pgUsers.id));
+}
+
+// ── KYC helpers ──────────────────────────────────────────────────────────────
+
+export async function submitKyc(data: InsertPgKycSubmission): Promise<void> {
+  const db = getPgDb();
+  await db.insert(pgKycSubmissions).values(data);
+  await db
+    .update(pgUsers)
+    .set({ kycStatus: "pending" })
+    .where(eq(pgUsers.id, data.userId));
+}
+
+export async function getUserKyc(
+  userId: number
+): Promise<PgKycSubmission | undefined> {
+  const db = getPgDb();
+  const rows = await db
+    .select()
+    .from(pgKycSubmissions)
+    .where(eq(pgKycSubmissions.userId, userId))
+    .orderBy(desc(pgKycSubmissions.submittedAt))
+    .limit(1);
+  return rows[0];
+}
+
+export async function getUserKycStatus(userId: number): Promise<string> {
+  const db = getPgDb();
+  const rows = await db
+    .select({ kycStatus: pgUsers.kycStatus })
+    .from(pgUsers)
+    .where(eq(pgUsers.id, userId))
+    .limit(1);
+  return rows.length > 0 ? rows[0].kycStatus || "none" : "none";
+}
+
+export async function getAllKycSubmissions() {
+  const db = getPgDb();
+  return db
+    .select({
+      id: pgKycSubmissions.id,
+      userId: pgKycSubmissions.userId,
+      fullName: pgKycSubmissions.fullName,
+      dateOfBirth: pgKycSubmissions.dateOfBirth,
+      country: pgKycSubmissions.country,
+      address: pgKycSubmissions.address,
+      phone: pgKycSubmissions.phone,
+      idType: pgKycSubmissions.idType,
+      idNumber: pgKycSubmissions.idNumber,
+      status: pgKycSubmissions.status,
+      rejectionReason: pgKycSubmissions.rejectionReason,
+      submittedAt: pgKycSubmissions.submittedAt,
+      reviewedAt: pgKycSubmissions.reviewedAt,
+      userName: pgUsers.name,
+      userEmail: pgUsers.email,
+    })
+    .from(pgKycSubmissions)
+    .innerJoin(pgUsers, eq(pgKycSubmissions.userId, pgUsers.id))
+    .orderBy(desc(pgKycSubmissions.submittedAt));
+}
+
+/**
+ * Approves a KYC submission and flips the user's kycStatus to "approved".
+ * Returns the affected submission's userId so callers can fire notifications.
+ */
+export async function approveKyc(
+  submissionId: number,
+  reviewerOpenId: string
+): Promise<{ userId: number }> {
+  const db = getPgDb();
+  const submission = await db
+    .select()
+    .from(pgKycSubmissions)
+    .where(eq(pgKycSubmissions.id, submissionId))
+    .limit(1);
+  if (!submission.length) throw new Error("Submission not found");
+
+  await db
+    .update(pgKycSubmissions)
+    .set({ status: "approved", reviewedAt: new Date(), reviewedBy: reviewerOpenId })
+    .where(eq(pgKycSubmissions.id, submissionId));
+
+  await db
+    .update(pgUsers)
+    .set({ kycStatus: "approved" })
+    .where(eq(pgUsers.id, submission[0].userId));
+
+  return { userId: submission[0].userId };
+}
+
+/**
+ * Rejects a KYC submission and flips the user's kycStatus to "rejected".
+ * Returns the affected submission's userId so callers can fire notifications.
+ */
+export async function rejectKyc(
+  submissionId: number,
+  reviewerOpenId: string,
+  reason: string
+): Promise<{ userId: number }> {
+  const db = getPgDb();
+  const submission = await db
+    .select()
+    .from(pgKycSubmissions)
+    .where(eq(pgKycSubmissions.id, submissionId))
+    .limit(1);
+  if (!submission.length) throw new Error("Submission not found");
+
+  await db
+    .update(pgKycSubmissions)
+    .set({
+      status: "rejected",
+      rejectionReason: reason,
+      reviewedAt: new Date(),
+      reviewedBy: reviewerOpenId,
+    })
+    .where(eq(pgKycSubmissions.id, submissionId));
+
+  await db
+    .update(pgUsers)
+    .set({ kycStatus: "rejected" })
+    .where(eq(pgUsers.id, submission[0].userId));
+
+  return { userId: submission[0].userId };
+}
+
+// ── Trading helpers ──────────────────────────────────────────────────────────
+
+export async function executeTrade(data: InsertPgTrade): Promise<void> {
+  const db = getPgDb();
+  await db.insert(pgTrades).values(data);
+}
+
+/**
+ * Executes a trade atomically inside a single transaction with row-level locking
+ * (SELECT … FOR UPDATE). All writes (debit, credit, two balance-transaction
+ * records, and the trade record) commit together or roll back together.
+ */
+export async function executeTradeAtomic(params: {
+  userId: number;
+  openId: string;
+  side: "buy" | "sell";
+  baseCoin: string;
+  quoteCoin: string;
+  amount: string;
+  price: string;
+  total: string;
+}): Promise<void> {
+  const db = getPgDb();
+  const { userId, openId, side, baseCoin, quoteCoin, amount, price, total } = params;
+
+  await db.transaction(async (tx) => {
+    const baseChainId = baseCoin.toLowerCase();
+    const quoteChainId = quoteCoin.toLowerCase();
+
+    if (side === "buy") {
+      // Lock quote-coin row and verify sufficient funds.
+      const quoteRows = await tx
+        .select()
+        .from(pgWalletBalances)
+        .where(
+          and(
+            eq(pgWalletBalances.userId, userId),
+            eq(pgWalletBalances.chainId, quoteChainId)
+          )
+        )
+        .for("update");
+      if (!quoteRows.length) throw new Error(`No ${quoteCoin} balance record found`);
+      const quoteBal = parseFloat(quoteRows[0].balance);
+      const debitAmt = parseFloat(total);
+      if (debitAmt > quoteBal) throw new Error(`Insufficient ${quoteCoin} balance`);
+      const newQuoteBal = (quoteBal - debitAmt).toFixed(10);
+
+      await tx
+        .update(pgWalletBalances)
+        .set({ balance: newQuoteBal, updatedAt: new Date() })
+        .where(
+          and(
+            eq(pgWalletBalances.userId, userId),
+            eq(pgWalletBalances.chainId, quoteChainId)
+          )
+        );
+      await tx.insert(pgBalanceTransactions).values({
+        userId, chainId: quoteChainId, symbol: quoteCoin,
+        amount: total, type: "debit",
+        note: `Buy ${amount} ${baseCoin}`, createdBy: openId,
+      });
+
+      // Lock base-coin row (may not exist yet).
+      const baseRows = await tx
+        .select()
+        .from(pgWalletBalances)
+        .where(
+          and(
+            eq(pgWalletBalances.userId, userId),
+            eq(pgWalletBalances.chainId, baseChainId)
+          )
+        )
+        .for("update");
+      if (baseRows.length > 0) {
+        const newBaseBal = (parseFloat(baseRows[0].balance) + parseFloat(amount)).toFixed(10);
+        await tx
+          .update(pgWalletBalances)
+          .set({ balance: newBaseBal, updatedAt: new Date() })
+          .where(
+            and(
+              eq(pgWalletBalances.userId, userId),
+              eq(pgWalletBalances.chainId, baseChainId)
+            )
+          );
+      } else {
+        await tx.insert(pgWalletBalances).values({
+          userId, chainId: baseChainId, symbol: baseCoin, balance: amount,
+        });
+      }
+      await tx.insert(pgBalanceTransactions).values({
+        userId, chainId: baseChainId, symbol: baseCoin,
+        amount, type: "credit",
+        note: `Bought ${amount} ${baseCoin} @ ${price}`, createdBy: openId,
+      });
+    } else {
+      // Lock base-coin row and verify sufficient funds.
+      const baseRows = await tx
+        .select()
+        .from(pgWalletBalances)
+        .where(
+          and(
+            eq(pgWalletBalances.userId, userId),
+            eq(pgWalletBalances.chainId, baseChainId)
+          )
+        )
+        .for("update");
+      if (!baseRows.length) throw new Error(`No ${baseCoin} balance record found`);
+      const baseBal = parseFloat(baseRows[0].balance);
+      const debitAmt = parseFloat(amount);
+      if (debitAmt > baseBal) throw new Error(`Insufficient ${baseCoin} balance`);
+      const newBaseBal = (baseBal - debitAmt).toFixed(10);
+
+      await tx
+        .update(pgWalletBalances)
+        .set({ balance: newBaseBal, updatedAt: new Date() })
+        .where(
+          and(
+            eq(pgWalletBalances.userId, userId),
+            eq(pgWalletBalances.chainId, baseChainId)
+          )
+        );
+      await tx.insert(pgBalanceTransactions).values({
+        userId, chainId: baseChainId, symbol: baseCoin,
+        amount, type: "debit",
+        note: `Sell ${amount} ${baseCoin}`, createdBy: openId,
+      });
+
+      // Lock quote-coin row (may not exist yet).
+      const quoteRows = await tx
+        .select()
+        .from(pgWalletBalances)
+        .where(
+          and(
+            eq(pgWalletBalances.userId, userId),
+            eq(pgWalletBalances.chainId, quoteChainId)
+          )
+        )
+        .for("update");
+      if (quoteRows.length > 0) {
+        const newQuoteBal = (parseFloat(quoteRows[0].balance) + parseFloat(total)).toFixed(10);
+        await tx
+          .update(pgWalletBalances)
+          .set({ balance: newQuoteBal, updatedAt: new Date() })
+          .where(
+            and(
+              eq(pgWalletBalances.userId, userId),
+              eq(pgWalletBalances.chainId, quoteChainId)
+            )
+          );
+      } else {
+        await tx.insert(pgWalletBalances).values({
+          userId, chainId: quoteChainId, symbol: quoteCoin, balance: total,
+        });
+      }
+      await tx.insert(pgBalanceTransactions).values({
+        userId, chainId: quoteChainId, symbol: quoteCoin,
+        amount: total, type: "credit",
+        note: `Sold ${amount} ${baseCoin} @ ${price}`, createdBy: openId,
+      });
+    }
+
+    // Record the trade inside the same transaction for full atomicity.
+    await tx
+      .insert(pgTrades)
+      .values({ userId, side, baseCoin, quoteCoin, amount, price, total });
+  });
+}
+
+export async function getUserTrades(userId: number): Promise<PgTrade[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgTrades)
+    .where(eq(pgTrades.userId, userId))
+    .orderBy(desc(pgTrades.createdAt));
+}
+
+// ── Notification helpers ─────────────────────────────────────────────────────
+
+export async function createNotification(data: {
+  userId: number;
+  title: string;
+  message: string;
+  type?: string;
+  link?: string | null;
+}): Promise<void> {
+  const db = getPgDb();
+  await db.insert(pgNotifications).values({
+    userId: data.userId,
+    title: data.title,
+    message: data.message,
+    type: data.type || "info",
+    link: data.link || null,
+  });
+}
+
+export async function createBroadcastNotification(data: {
+  title: string;
+  message: string;
+  type?: string;
+  link?: string | null;
+}): Promise<void> {
+  const db = getPgDb();
+  // userId = 0 means broadcast to all users.
+  await db.insert(pgNotifications).values({
+    userId: 0,
+    title: data.title,
+    message: data.message,
+    type: data.type || "info",
+    link: data.link || null,
+  });
+}
+
+export async function getUserNotifications(userId: number, limit = 50) {
+  const db = getPgDb();
+  // Notifications targeted to this user OR broadcast (userId = 0).
+  const rows = await db
+    .select()
+    .from(pgNotifications)
+    .where(
+      sql`${pgNotifications.userId} = ${userId} OR ${pgNotifications.userId} = 0`
+    )
+    .orderBy(desc(pgNotifications.createdAt))
+    .limit(limit);
+
+  // Broadcast rows (userId = 0) carry per-user read state in notification_reads.
+  const broadcastIds = rows.filter((n) => n.userId === 0).map((n) => n.id);
+
+  const readBroadcastIds = new Set<number>();
+  if (broadcastIds.length > 0) {
+    const reads = await db
+      .select({ notificationId: pgNotificationReads.notificationId })
+      .from(pgNotificationReads)
+      .where(
+        and(
+          eq(pgNotificationReads.userId, userId),
+          sql`${pgNotificationReads.notificationId} IN (${sql.join(
+            broadcastIds.map((id) => sql`${id}`),
+            sql`, `
+          )})`
+        )
+      );
+    reads.forEach((r) => readBroadcastIds.add(r.notificationId));
+  }
+
+  return rows.map((n) =>
+    n.userId === 0 ? { ...n, isRead: readBroadcastIds.has(n.id) } : n
+  );
+}
+
+export async function getUnreadNotificationCount(userId: number): Promise<number> {
+  const db = getPgDb();
+
+  const personalResult = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(pgNotifications)
+    .where(
+      and(eq(pgNotifications.userId, userId), eq(pgNotifications.isRead, false))
+    );
+  const personalCount = Number(personalResult[0]?.count || 0);
+
+  const broadcastResult = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(pgNotifications)
+    .where(
+      and(
+        eq(pgNotifications.userId, 0),
+        sql`${pgNotifications.id} NOT IN (
+          SELECT ${pgNotificationReads.notificationId}
+          FROM ${pgNotificationReads}
+          WHERE ${pgNotificationReads.userId} = ${userId}
+        )`
+      )
+    );
+  const broadcastCount = Number(broadcastResult[0]?.count || 0);
+
+  return personalCount + broadcastCount;
+}
+
+export async function markNotificationRead(
+  notificationId: number,
+  userId: number
+): Promise<void> {
+  const db = getPgDb();
+
+  const [notif] = await db
+    .select({ id: pgNotifications.id, notifUserId: pgNotifications.userId })
+    .from(pgNotifications)
+    .where(eq(pgNotifications.id, notificationId))
+    .limit(1);
+
+  if (!notif) return;
+
+  if (notif.notifUserId === 0) {
+    // Broadcast: record a per-user read receipt instead of mutating the shared row.
+    await db
+      .insert(pgNotificationReads)
+      .values({ userId, notificationId })
+      .onConflictDoNothing();
+  } else if (notif.notifUserId === userId) {
+    // Personal notification: update the row directly.
+    await db
+      .update(pgNotifications)
+      .set({ isRead: true })
+      .where(eq(pgNotifications.id, notificationId));
+  }
+}
+
+export async function markAllNotificationsRead(userId: number): Promise<void> {
+  const db = getPgDb();
+
+  await db
+    .update(pgNotifications)
+    .set({ isRead: true })
+    .where(
+      and(eq(pgNotifications.userId, userId), eq(pgNotifications.isRead, false))
+    );
+
+  const unreadBroadcasts = await db
+    .select({ id: pgNotifications.id })
+    .from(pgNotifications)
+    .where(
+      and(
+        eq(pgNotifications.userId, 0),
+        sql`${pgNotifications.id} NOT IN (
+          SELECT ${pgNotificationReads.notificationId}
+          FROM ${pgNotificationReads}
+          WHERE ${pgNotificationReads.userId} = ${userId}
+        )`
+      )
+    );
+
+  if (unreadBroadcasts.length > 0) {
+    await db
+      .insert(pgNotificationReads)
+      .values(unreadBroadcasts.map((n) => ({ userId, notificationId: n.id })))
+      .onConflictDoNothing();
+  }
+}
+
+export async function getAllNotificationsAdmin(limit = 100): Promise<PgNotification[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgNotifications)
+    .orderBy(desc(pgNotifications.createdAt))
+    .limit(limit);
+}
+
+// ── Device token helpers ─────────────────────────────────────────────────────
+
+export async function registerDeviceToken(
+  userId: number,
+  token: string,
+  platform: "android" | "ios" | "web"
+): Promise<void> {
+  const db = getPgDb();
+
+  const existing = await db
+    .select()
+    .from(pgDeviceTokens)
+    .where(
+      and(eq(pgDeviceTokens.userId, userId), eq(pgDeviceTokens.token, token))
+    )
+    .limit(1);
+
+  if (existing.length > 0) {
+    await db
+      .update(pgDeviceTokens)
+      .set({ active: true, platform, updatedAt: new Date() })
+      .where(eq(pgDeviceTokens.id, existing[0].id));
+  } else {
+    await db
+      .insert(pgDeviceTokens)
+      .values({ userId, token, platform, active: true });
+  }
+}
+
+export async function deactivateDeviceToken(
+  userId: number,
+  token: string
+): Promise<void> {
+  const db = getPgDb();
+  await db
+    .update(pgDeviceTokens)
+    .set({ active: false, updatedAt: new Date() })
+    .where(
+      and(eq(pgDeviceTokens.userId, userId), eq(pgDeviceTokens.token, token))
+    );
+}
+
+export async function getActiveTokensForUser(
+  userId: number
+): Promise<PgDeviceToken[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgDeviceTokens)
+    .where(
+      and(eq(pgDeviceTokens.userId, userId), eq(pgDeviceTokens.active, true))
+    );
+}
+
+export async function getAllActiveTokens(): Promise<PgDeviceToken[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgDeviceTokens)
+    .where(eq(pgDeviceTokens.active, true));
 }

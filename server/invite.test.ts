@@ -2,14 +2,14 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
-// Mock the db module (MySQL layer — compliance helpers only)
+// Mock the db module (MySQL layer — auth helpers still live here)
 vi.mock("./db", () => ({
-  getUserComplianceStatus: vi.fn(),
-  submitTaxHash: vi.fn(),
-  isUserBlocked: vi.fn(),
+  upsertUser: vi.fn(),
+  getUserByEmail: vi.fn(),
+  getUserByOpenId: vi.fn(),
 }));
 
-// Mock the PostgreSQL layer — invite codes live in Postgres
+// Mock the PostgreSQL layer — invite codes and compliance live in Postgres
 vi.mock("./pgDb", () => ({
   createInviteCode: vi.fn().mockResolvedValue({}),
   validateInviteCode: vi.fn(),
@@ -17,6 +17,11 @@ vi.mock("./pgDb", () => ({
   deactivateInviteCode: vi.fn().mockResolvedValue(undefined),
   getAllInviteCodes: vi.fn().mockResolvedValue([]),
   getInviteCodeByCode: vi.fn(),
+  // Self-service procedures resolve the caller's PG user id via ensurePgUser.
+  ensurePgUser: vi.fn().mockResolvedValue({ id: 2, email: "user@test.com", name: "User" }),
+  getUserComplianceStatus: vi.fn(),
+  submitTaxHash: vi.fn(),
+  isUserBlocked: vi.fn(),
 }));
 
 vi.mock("./integrations", () => ({
@@ -30,8 +35,7 @@ vi.mock("./integrations", () => ({
   getUSDCPrice: vi.fn().mockResolvedValue({ available: false, error: "No API key" }),
 }));
 
-const { validateInviteCode } = await import("./pgDb");
-const { submitTaxHash, isUserBlocked, getUserComplianceStatus } = await import("./db");
+const { validateInviteCode, submitTaxHash, isUserBlocked, getUserComplianceStatus } = await import("./pgDb");
 
 function createAdminContext(): TrpcContext {
   return {

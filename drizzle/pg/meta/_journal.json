@@ -15,6 +15,13 @@
       "when": 1781184523139,
       "tag": "0001_true_genesis",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1781189480264,
+      "tag": "0002_worthless_odin",
+      "breakpoints": true
     }
   ]
 }
