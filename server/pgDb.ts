@@ -102,7 +102,7 @@ function getPgPool(): Pool {
       );
     }
     _pool = new Pool({ connectionString });
-    _pool.on("error", (err) => {
+    _pool.on("error", (err: Error) => {
       console.error("[PostgreSQL] Unexpected pool error:", err.message);
     });
   }
