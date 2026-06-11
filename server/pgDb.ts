@@ -7,8 +7,9 @@ import {
   varchar,
   integer,
   timestamp,
+  boolean,
 } from "drizzle-orm/pg-core";
-import { eq, lt, gt, and, desc } from "drizzle-orm";
+import { eq, lt, gt, and, desc, sql } from "drizzle-orm";
 
 // ── Schema ─────────────────────────────────────────────────────────────────
 
@@ -45,12 +46,30 @@ export const pgPosts = pgTable("posts", {
     .defaultNow(),
 });
 
+export const pgInviteCodes = pgTable("invite_codes", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 64 }).notNull().unique(),
+  usesLeft: integer("uses_left").notNull().default(1),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  label: varchar("label", { length: 255 }),
+  isUsed: boolean("is_used").notNull().default(false),
+  usedBy: varchar("used_by", { length: 64 }),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdBy: varchar("created_by", { length: 64 }),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export type PgUser = typeof pgUsers.$inferSelect;
 export type InsertPgUser = typeof pgUsers.$inferInsert;
 export type PgSession = typeof pgSessions.$inferSelect;
 export type InsertPgSession = typeof pgSessions.$inferInsert;
 export type PgPost = typeof pgPosts.$inferSelect;
 export type InsertPgPost = typeof pgPosts.$inferInsert;
+export type PgInviteCode = typeof pgInviteCodes.$inferSelect;
+export type InsertPgInviteCode = typeof pgInviteCodes.$inferInsert;
 
 // ── Connection ─────────────────────────────────────────────────────────────
 
@@ -279,4 +298,68 @@ export async function deleteExpiredPgSessions(): Promise<number> {
     .where(lt(pgSessions.expiresAt, now))
     .returning({ id: pgSessions.id });
   return result.length;
+}
+
+// ── Invite code helpers ──────────────────────────────────────────────────────
+
+export async function createInviteCode(
+  data: InsertPgInviteCode
+): Promise<PgInviteCode> {
+  const db = getPgDb();
+  const rows = await db.insert(pgInviteCodes).values(data).returning();
+  return rows[0];
+}
+
+export async function getInviteCodeByCode(
+  code: string
+): Promise<PgInviteCode | undefined> {
+  const db = getPgDb();
+  const rows = await db
+    .select()
+    .from(pgInviteCodes)
+    .where(eq(pgInviteCodes.code, code))
+    .limit(1);
+  return rows[0];
+}
+
+export async function validateInviteCode(
+  code: string
+): Promise<{ valid: boolean; reason?: string }> {
+  const invite = await getInviteCodeByCode(code);
+  if (!invite) return { valid: false, reason: "Code not found" };
+  if (!invite.active) return { valid: false, reason: "Code has been deactivated" };
+  if (invite.usesLeft <= 0) return { valid: false, reason: "Code has no uses remaining" };
+  if (invite.expiresAt && new Date(invite.expiresAt) < new Date()) {
+    return { valid: false, reason: "Code has expired" };
+  }
+  return { valid: true };
+}
+
+export async function consumeInviteCode(
+  code: string,
+  userId: string
+): Promise<void> {
+  const db = getPgDb();
+  await db
+    .update(pgInviteCodes)
+    .set({
+      usesLeft: sql`${pgInviteCodes.usesLeft} - 1`,
+      usedBy: userId,
+      usedAt: new Date(),
+      isUsed: sql`CASE WHEN ${pgInviteCodes.usesLeft} - 1 <= 0 THEN true ELSE ${pgInviteCodes.isUsed} END`,
+    })
+    .where(eq(pgInviteCodes.code, code));
+}
+
+export async function deactivateInviteCode(code: string): Promise<void> {
+  const db = getPgDb();
+  await db
+    .update(pgInviteCodes)
+    .set({ active: false })
+    .where(eq(pgInviteCodes.code, code));
+}
+
+export async function getAllInviteCodes(): Promise<PgInviteCode[]> {
+  const db = getPgDb();
+  return db.select().from(pgInviteCodes).orderBy(desc(pgInviteCodes.createdAt));
 }

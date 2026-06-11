@@ -2,17 +2,21 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
-// Mock the db module
+// Mock the db module (MySQL layer — compliance helpers only)
 vi.mock("./db", () => ({
+  getUserComplianceStatus: vi.fn(),
+  submitTaxHash: vi.fn(),
+  isUserBlocked: vi.fn(),
+}));
+
+// Mock the PostgreSQL layer — invite codes live in Postgres
+vi.mock("./pgDb", () => ({
   createInviteCode: vi.fn().mockResolvedValue({}),
   validateInviteCode: vi.fn(),
   consumeInviteCode: vi.fn().mockResolvedValue(undefined),
   deactivateInviteCode: vi.fn().mockResolvedValue(undefined),
   getAllInviteCodes: vi.fn().mockResolvedValue([]),
   getInviteCodeByCode: vi.fn(),
-  getUserComplianceStatus: vi.fn(),
-  submitTaxHash: vi.fn(),
-  isUserBlocked: vi.fn(),
 }));
 
 vi.mock("./integrations", () => ({
@@ -26,7 +30,8 @@ vi.mock("./integrations", () => ({
   getUSDCPrice: vi.fn().mockResolvedValue({ available: false, error: "No API key" }),
 }));
 
-const { validateInviteCode, submitTaxHash, isUserBlocked, getUserComplianceStatus } = await import("./db");
+const { validateInviteCode } = await import("./pgDb");
+const { submitTaxHash, isUserBlocked, getUserComplianceStatus } = await import("./db");
 
 function createAdminContext(): TrpcContext {
   return {
