@@ -33,15 +33,25 @@ const RUNTIME_USER_KEY = "manus-runtime-user-info";
 // requests fail with an auth error at the same time.
 let sessionExpiryInProgress = false;
 
-const wasAuthenticated = (): boolean => {
+// Reads the cached user object (if any) saved by useAuth. Returns null when the
+// visitor was never authenticated or the stored value can't be parsed.
+const getStoredUser = (): { loginMethod?: string | null } | null => {
   try {
     const raw = localStorage.getItem(RUNTIME_USER_KEY);
-    if (!raw) return false;
-    return JSON.parse(raw) != null;
+    if (!raw) return null;
+    return JSON.parse(raw);
   } catch {
-    return false;
+    return null;
   }
 };
+
+const wasAuthenticated = (): boolean => getStoredUser() != null;
+
+// Password logins set loginMethod to "password"; OAuth logins set it to the
+// provider platform (or null). Anything that isn't "password" is treated as
+// OAuth so we can route those users back into the OAuth flow on expiry.
+const usedOAuthLogin = (user: { loginMethod?: string | null } | null): boolean =>
+  user != null && user.loginMethod !== "password";
 
 // The session cookie is httpOnly, so it can only be cleared server-side.
 // auth.logout clears the cookie and revokes the underlying session record.
@@ -49,6 +59,10 @@ const handleSessionExpired = async () => {
   if (sessionExpiryInProgress) return;
   if (typeof window === "undefined") return;
   sessionExpiryInProgress = true;
+
+  // Capture the original login method before we clear local state so we can
+  // route OAuth users back into the OAuth flow instead of a password form.
+  const oauthUser = usedOAuthLogin(getStoredUser());
 
   try {
     await trpcClient.auth.logout.mutate();
@@ -69,7 +83,9 @@ const handleSessionExpired = async () => {
     return;
   }
 
-  window.location.href = "/login?expired=1";
+  const params = new URLSearchParams({ expired: "1" });
+  if (oauthUser) params.set("method", "oauth");
+  window.location.href = `/login?${params}`;
 };
 
 const handleUnauthorized = (error: unknown) => {
