@@ -6,9 +6,15 @@ import { ENV } from './_core/env';
 let _db: ReturnType<typeof drizzle> | null = null;
 
 export async function getDb() {
-  if (!_db && process.env.DATABASE_URL) {
+  // This is the legacy MySQL (mysql2) data layer. It must connect to a MySQL
+  // server via MYSQL_DATABASE_URL — NOT the PostgreSQL `DATABASE_URL`, which
+  // belongs to `server/pgDb.ts`. When MYSQL_DATABASE_URL is unset (e.g. local
+  // dev, CI, or the current Replit environment where only PostgreSQL exists),
+  // this returns null and callers fall back to their graceful-degradation
+  // paths instead of attempting a connection to a non-existent MySQL server.
+  if (!_db && ENV.mysqlDatabaseUrl) {
     try {
-      _db = drizzle(process.env.DATABASE_URL);
+      _db = drizzle(ENV.mysqlDatabaseUrl);
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);
       _db = null;
