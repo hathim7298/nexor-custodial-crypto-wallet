@@ -7,17 +7,22 @@ This is a full-stack mobile/web trading application built with TypeScript, React
 - `client/` — React frontend (Vite)
 - `server/` — Node.js API server
 - `drizzle/` — Drizzle ORM schema and migrations (MySQL dialect, for future MySQL connection)
-- `db/` — PostgreSQL starter schema (`schema.sql`) and documentation (`README.md`)
+- `drizzle/pg/` — Drizzle ORM PostgreSQL migrations (generated from `server/pgDb.ts`)
+- `db/` — PostgreSQL documentation and legacy `schema.sql` (historical reference only)
 
 ## Database
 
-Replit's built-in **PostgreSQL** database is provisioned and connected via `DATABASE_URL`. The starter schema (tables: `users`, `sessions`, `posts`) is defined in `db/schema.sql`.
+Replit's built-in **PostgreSQL** database is provisioned and connected via `DATABASE_URL`.
 
-Apply or re-apply the schema with:
+**`server/pgDb.ts` is the source of truth** for the PostgreSQL schema (tables: `users`, `sessions`, `posts`). Schema changes are managed with Drizzle ORM migrations stored in `drizzle/pg/`.
+
+Apply pending schema changes with:
 
 ```bash
-npm run db:migrate
+npm run db:push
 ```
+
+This generates a new migration file from `server/pgDb.ts` and applies all unapplied migrations in order. See `db/README.md` for the full workflow.
 
 The existing `server/db.ts` and `drizzle/schema.ts` files use a MySQL dialect and are written for an external MySQL service. If a MySQL database is added, rename its connection string to `MYSQL_DATABASE_URL` and update `server/_core/env.ts` and `drizzle.config.ts` accordingly to keep the two databases separate.
 

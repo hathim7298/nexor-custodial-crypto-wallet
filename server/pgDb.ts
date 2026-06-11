@@ -8,6 +8,7 @@ import {
   integer,
   timestamp,
   boolean,
+  index,
 } from "drizzle-orm/pg-core";
 import { eq, lt, gt, and, desc, sql } from "drizzle-orm";
 
@@ -23,28 +24,43 @@ export const pgUsers = pgTable("users", {
     .defaultNow(),
 });
 
-export const pgSessions = pgTable("sessions", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull(),
-  token: text("token").notNull().unique(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-});
+export const pgSessions = pgTable(
+  "sessions",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index("idx_sessions_user_id").on(t.userId),
+    index("idx_sessions_expires_at").on(t.expiresAt),
+  ]
+);
 
-export const pgPosts = pgTable("posts", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull(),
-  title: text("title").notNull(),
-  body: text("body").notNull().default(""),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const pgPosts = pgTable(
+  "posts",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("idx_posts_user_id").on(t.userId)]
+);
 
 export const pgInviteCodes = pgTable("invite_codes", {
   id: serial("id").primaryKey(),
