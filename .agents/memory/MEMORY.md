@@ -3,3 +3,4 @@
 - [Manus OAuth host split](oauth-env-naming.md) — api.manus.im is the RPC API; manus.im is the sign-in portal; don't fall the portal URL back to the API host or login 404s.
 - [express-error-middleware-order](express-error-middleware-order.md) — Express error handlers only catch errors from layers registered BEFORE them; register after the Vite/static catch-all.
 - [manus-storage static assets](manus-storage-assets.md) — /manus-storage/* needs Forge creds; for static brand images (logo) copy into client/public and reference locally.
+- [DB layer split](db-layer-split.md) — server/db.ts (mysql2) is dead against the Postgres DATABASE_URL; live data is in pgDb.ts + db/schema.sql; port features there, not to db.ts.
