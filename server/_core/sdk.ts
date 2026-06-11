@@ -6,6 +6,7 @@ import type { Request } from "express";
 import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
+import { getPgSessionByToken } from "../pgDb";
 import { ENV } from "./env";
 import type {
   ExchangeTokenRequest,
@@ -22,6 +23,7 @@ export type SessionPayload = {
   openId: string;
   appId: string;
   name: string;
+  pgSessionToken?: string;
 };
 
 const EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
@@ -208,11 +210,16 @@ class SDKServer {
     const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1000);
     const secretKey = this.getSessionSecret();
 
-    return new SignJWT({
+    const jwtPayload: Record<string, unknown> = {
       openId: payload.openId,
       appId: payload.appId,
       name: payload.name,
-    })
+    };
+    if (payload.pgSessionToken) {
+      jwtPayload.pgSessionToken = payload.pgSessionToken;
+    }
+
+    return new SignJWT(jwtPayload)
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setExpirationTime(expirationSeconds)
       .sign(secretKey);
@@ -220,7 +227,7 @@ class SDKServer {
 
   async verifySession(
     cookieValue: string | undefined | null
-  ): Promise<{ openId: string; appId: string; name: string } | null> {
+  ): Promise<{ openId: string; appId: string; name: string; pgSessionToken?: string } | null> {
     if (!cookieValue) {
       console.warn("[Auth] Missing session cookie");
       return null;
@@ -231,7 +238,7 @@ class SDKServer {
       const { payload } = await jwtVerify(cookieValue, secretKey, {
         algorithms: ["HS256"],
       });
-      const { openId, appId, name } = payload as Record<string, unknown>;
+      const { openId, appId, name, pgSessionToken } = payload as Record<string, unknown>;
 
       if (
         !isNonEmptyString(openId) ||
@@ -247,11 +254,33 @@ class SDKServer {
         openId,
         appId,
         name,
+        pgSessionToken: isNonEmptyString(pgSessionToken) ? pgSessionToken : undefined,
       };
     } catch (error) {
       console.warn("[Auth] Session verification failed", String(error));
       return null;
     }
+  }
+
+  /**
+   * Create a signed JWT for a password-based login.
+   * Embeds the PG session token so it can be revoked on logout.
+   */
+  async createPasswordSessionJwt(opts: {
+    openId: string;
+    name: string;
+    pgSessionToken: string;
+    expiresInMs?: number;
+  }): Promise<string> {
+    return this.signSession(
+      {
+        openId: opts.openId,
+        appId: ENV.appId,
+        name: opts.name,
+        pgSessionToken: opts.pgSessionToken,
+      },
+      { expiresInMs: opts.expiresInMs }
+    );
   }
 
   async getUserInfoWithJwt(
@@ -286,6 +315,15 @@ class SDKServer {
 
     if (!session) {
       throw ForbiddenError("Invalid session cookie");
+    }
+
+    // For password-based sessions: verify the PG session record still exists
+    // (it is deleted on logout, so this also enforces server-side revocation).
+    if (session.pgSessionToken) {
+      const pgSession = await getPgSessionByToken(session.pgSessionToken);
+      if (!pgSession) {
+        throw ForbiddenError("Session has been revoked");
+      }
     }
 
     if (session.openId.startsWith(CRON_OPEN_ID_PREFIX)) {

@@ -44,11 +44,14 @@ import {
   getActiveTokensForUser,
   getAllActiveTokens,
   upsertUser,
+  getUserByEmail,
 } from "./db"
 import { getIntegrationStatus, lookupEthTransaction, getUSDCPrice } from "./integrations";
 import { sendTradeConfirmationEmail, sendKycStatusEmail, sendComplianceAlertEmail } from "./emailNotifications";
 import { validatePassword, hashPassword, verifyPassword } from "./authUtils";
-import { getPgPosts, createPgPost, deletePgPost, getPgPostById, getPgUsers, ensurePgUser } from "./pgDb";
+import { getPgPosts, createPgPost, deletePgPost, getPgPostById, getPgUsers, ensurePgUser, upsertPgUserPassword, getPgUserByEmail, createPgSession, deletePgSession } from "./pgDb";
+import { sdk } from "./_core/sdk";
+import { parse as parseCookies } from "cookie";
 
 // Admin-only procedure
 const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
@@ -63,8 +66,23 @@ export const appRouter = router({
 
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
-    logout: publicProcedure.mutation(({ ctx }) => {
+    logout: publicProcedure.mutation(async ({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
+
+      // Delete the PG session so the token is immediately revoked server-side.
+      try {
+        const rawCookies = parseCookies(ctx.req.headers.cookie ?? "");
+        const sessionCookie = rawCookies[COOKIE_NAME];
+        if (sessionCookie) {
+          const session = await sdk.verifySession(sessionCookie);
+          if (session?.pgSessionToken) {
+            await deletePgSession(session.pgSessionToken);
+          }
+        }
+      } catch {
+        // Best-effort — still clear the cookie even if DB deletion fails.
+      }
+
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return { success: true } as const;
     }),
@@ -74,18 +92,59 @@ export const appRouter = router({
         email: z.string().email(),
         password: z.string().min(1),
       }))
-      .mutation(async ({ input }) => {
-        const validation = validatePassword(input.password);
-        if (!validation.valid) {
+      .mutation(async ({ input, ctx }) => {
+        // 1. Look up PG user by email.
+        const pgUser = await getPgUserByEmail(input.email);
+        if (!pgUser || pgUser.passwordHash === "managed_by_app_auth") {
           throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: validation.errors[0] || "Password does not meet requirements",
+            code: "UNAUTHORIZED",
+            message: "Invalid email or password",
           });
         }
-        return {
-          requires2FA: true,
-          message: "Check your authenticator app",
-        };
+
+        // 2. Verify the password.
+        const passwordMatch = await verifyPassword(input.password, pgUser.passwordHash);
+        if (!passwordMatch) {
+          throw new TRPCError({
+            code: "UNAUTHORIZED",
+            message: "Invalid email or password",
+          });
+        }
+
+        // 3. Resolve the matching MySQL user (needed for openId).
+        const mysqlUser = await getUserByEmail(input.email);
+        if (!mysqlUser) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Account record not found — please contact support",
+          });
+        }
+
+        // 4. Create a PG session record (30-day TTL).
+        const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+        const sessionToken = nanoid(48);
+        await createPgSession({
+          userId: pgUser.id,
+          token: sessionToken,
+          expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+        });
+
+        // 5. Issue a signed JWT that embeds the PG session token.
+        const jwt = await sdk.createPasswordSessionJwt({
+          openId: mysqlUser.openId,
+          name: mysqlUser.name ?? pgUser.name ?? input.email.split("@")[0],
+          pgSessionToken: sessionToken,
+          expiresInMs: SESSION_TTL_MS,
+        });
+
+        // 6. Set the session cookie.
+        const cookieOptions = getSessionCookieOptions(ctx.req);
+        ctx.res.cookie(COOKIE_NAME, jwt, {
+          ...cookieOptions,
+          maxAge: SESSION_TTL_MS,
+        });
+
+        return { success: true };
       }),
 
     verify2FA: publicProcedure
@@ -132,12 +191,13 @@ export const appRouter = router({
         // Hash password
         const hashedPassword = await hashPassword(input.password);
 
-        // Create user account with upsertUser
+        // Create user account in MySQL
         const userId = nanoid();
+        const displayName = input.email.split("@")[0];
         const newUser = await upsertUser({
           openId: userId,
           email: input.email,
-          name: input.email.split("@")[0],
+          name: displayName,
           loginMethod: "password",
           lastSignedIn: new Date(),
         });
@@ -148,6 +208,13 @@ export const appRouter = router({
             message: "Failed to create user",
           });
         }
+
+        // Persist email + hashed password in PostgreSQL users table.
+        await upsertPgUserPassword({
+          email: input.email,
+          name: displayName,
+          passwordHash: hashedPassword,
+        });
 
         // Consume invite code
         await consumeInviteCode(input.inviteCode, userId);

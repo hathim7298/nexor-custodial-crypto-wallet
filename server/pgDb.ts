@@ -106,6 +106,36 @@ export async function validatePgConnection(): Promise<void> {
 
 // ── User helpers ────────────────────────────────────────────────────────────
 
+/**
+ * Insert a new PG user with a real password hash, or update the password hash
+ * (and name) if a row with that email already exists.  Used by setupAccount so
+ * re-running setup with the same email updates the credentials instead of
+ * throwing a unique-constraint error.
+ */
+export async function upsertPgUserPassword(opts: {
+  email: string;
+  name?: string | null;
+  passwordHash: string;
+}): Promise<PgUser> {
+  const db = getPgDb();
+  const rows = await db
+    .insert(pgUsers)
+    .values({
+      email: opts.email,
+      name: opts.name ?? null,
+      passwordHash: opts.passwordHash,
+    })
+    .onConflictDoUpdate({
+      target: pgUsers.email,
+      set: {
+        passwordHash: opts.passwordHash,
+        name: opts.name ?? null,
+      },
+    })
+    .returning();
+  return rows[0];
+}
+
 export async function getPgUsers(): Promise<PgUser[]> {
   const db = getPgDb();
   return db.select().from(pgUsers).orderBy(desc(pgUsers.createdAt));
