@@ -19,6 +19,7 @@ export const pgUsers = pgTable("users", {
   name: text("name"),
   email: varchar("email", { length: 320 }).notNull().unique(),
   passwordHash: text("password_hash").notNull(),
+  openId: varchar("open_id", { length: 64 }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -142,15 +143,21 @@ export async function validatePgConnection(): Promise<void> {
 // ── User helpers ────────────────────────────────────────────────────────────
 
 /**
- * Insert a new PG user with a real password hash, or update the password hash
- * (and name) if a row with that email already exists.  Used by setupAccount so
- * re-running setup with the same email updates the credentials instead of
- * throwing a unique-constraint error.
+ * Insert a new PG user with a real password hash.
+ * Throws a PostgreSQL unique-constraint error (code "23505") if a row with
+ * that email already exists — callers must handle that case explicitly.
+ * The old upsert-on-conflict behaviour has been removed because it allowed an
+ * attacker to overwrite the password of an existing account without proving
+ * ownership of the email address.
+ *
+ * `openId` binds this credential row to the specific main-table user record
+ * created during the same signup, making login identity resolution deterministic.
  */
-export async function upsertPgUserPassword(opts: {
+export async function insertPgUserPassword(opts: {
   email: string;
   name?: string | null;
   passwordHash: string;
+  openId?: string | null;
 }): Promise<PgUser> {
   const db = getPgDb();
   const rows = await db
@@ -159,13 +166,7 @@ export async function upsertPgUserPassword(opts: {
       email: opts.email,
       name: opts.name ?? null,
       passwordHash: opts.passwordHash,
-    })
-    .onConflictDoUpdate({
-      target: pgUsers.email,
-      set: {
-        passwordHash: opts.passwordHash,
-        name: opts.name ?? null,
-      },
+      openId: opts.openId ?? null,
     })
     .returning();
   return rows[0];
@@ -196,6 +197,88 @@ export async function getPgUserByEmail(
     .where(eq(pgUsers.email, email))
     .limit(1);
   return rows[0];
+}
+
+/**
+ * Looks up a PG credential row by the main-table openId that was stored at
+ * account creation.  Used in loginWithPassword to achieve deterministic
+ * identity binding without relying on a non-unique email lookup.
+ */
+export async function getPgUserByOpenId(
+  openId: string
+): Promise<PgUser | undefined> {
+  const db = getPgDb();
+  const rows = await db
+    .select()
+    .from(pgUsers)
+    .where(eq(pgUsers.openId, openId))
+    .limit(1);
+  return rows[0];
+}
+
+/**
+ * Atomically claims an invite code and inserts the PG credential row inside
+ * a single database transaction.  If the invite claim fails (code exhausted,
+ * inactive, or expired) the transaction rolls back before any credential row
+ * is written.  If the credential insert fails (e.g. duplicate-email constraint
+ * 23505) the transaction also rolls back, restoring the invite's use count.
+ *
+ * Callers should interpret thrown errors as follows:
+ *   err.message === "INVITE_INVALID" → invite no longer usable
+ *   err.code    === "23505"          → email already registered
+ *   anything else                   → unexpected server error
+ */
+export async function setupAccountInPgTransaction(opts: {
+  inviteCode: string;
+  userId: string;
+  email: string;
+  name: string | null;
+  passwordHash: string;
+}): Promise<PgUser> {
+  const db = getPgDb();
+  const now = new Date();
+
+  return db.transaction(async (tx) => {
+    // Step 1: atomically claim the invite (validate + decrement in one UPDATE).
+    const claimRows = await tx
+      .update(pgInviteCodes)
+      .set({
+        usesLeft: sql`${pgInviteCodes.usesLeft} - 1`,
+        usedBy: opts.userId,
+        usedAt: now,
+        isUsed: sql`CASE WHEN ${pgInviteCodes.usesLeft} - 1 <= 0 THEN true ELSE ${pgInviteCodes.isUsed} END`,
+      })
+      .where(
+        and(
+          eq(pgInviteCodes.code, opts.inviteCode),
+          eq(pgInviteCodes.active, true),
+          gt(pgInviteCodes.usesLeft, 0),
+          sql`(${pgInviteCodes.expiresAt} IS NULL OR ${pgInviteCodes.expiresAt} >= ${now})`
+        )
+      )
+      .returning({ id: pgInviteCodes.id });
+
+    if (claimRows.length === 0) {
+      // Throwing inside the transaction callback triggers an automatic rollback.
+      throw Object.assign(new Error("Invite code is invalid or has no uses remaining"), {
+        message: "INVITE_INVALID",
+      });
+    }
+
+    // Step 2: insert the credential row.  A duplicate-email unique-constraint
+    // violation (code 23505) throws automatically and rolls back the invite claim.
+    const userRows = await tx
+      .insert(pgUsers)
+      .values({
+        email: opts.email,
+        name: opts.name,
+        passwordHash: opts.passwordHash,
+        openId: opts.userId,
+      })
+      .returning();
+
+    return userRows[0];
+  });
 }
 
 export async function createPgUser(data: InsertPgUser): Promise<PgUser> {
@@ -384,6 +467,45 @@ export async function consumeInviteCode(
       isUsed: sql`CASE WHEN ${pgInviteCodes.usesLeft} - 1 <= 0 THEN true ELSE ${pgInviteCodes.isUsed} END`,
     })
     .where(eq(pgInviteCodes.code, code));
+}
+
+/**
+ * Atomically validates and claims one use of an invite code in a single
+ * conditional UPDATE.  The WHERE clause enforces all validity rules
+ * (active, uses_left > 0, not expired) so concurrent calls with the same
+ * code cannot both succeed — there is no window between a read and a write.
+ *
+ * Returns { claimed: true } on success, or { claimed: false, reason } if the
+ * code does not exist, is inactive, is exhausted, or has expired.
+ */
+export async function claimInviteCode(
+  code: string,
+  userId: string
+): Promise<{ claimed: boolean; reason?: string }> {
+  const db = getPgDb();
+  const now = new Date();
+  const rows = await db
+    .update(pgInviteCodes)
+    .set({
+      usesLeft: sql`${pgInviteCodes.usesLeft} - 1`,
+      usedBy: userId,
+      usedAt: now,
+      isUsed: sql`CASE WHEN ${pgInviteCodes.usesLeft} - 1 <= 0 THEN true ELSE ${pgInviteCodes.isUsed} END`,
+    })
+    .where(
+      and(
+        eq(pgInviteCodes.code, code),
+        eq(pgInviteCodes.active, true),
+        gt(pgInviteCodes.usesLeft, 0),
+        sql`(${pgInviteCodes.expiresAt} IS NULL OR ${pgInviteCodes.expiresAt} >= ${now})`
+      )
+    )
+    .returning({ id: pgInviteCodes.id });
+
+  if (rows.length === 0) {
+    return { claimed: false, reason: "Invite code is invalid or has no uses remaining" };
+  }
+  return { claimed: true };
 }
 
 export async function deactivateInviteCode(code: string): Promise<void> {

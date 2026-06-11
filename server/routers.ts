@@ -39,11 +39,12 @@ import {
   getAllActiveTokens,
   upsertUser,
   getUserByEmail,
+  getUserByOpenId,
 } from "./db"
 import { getIntegrationStatus, lookupEthTransaction, getUSDCPrice } from "./integrations";
 import { sendTradeConfirmationEmail, sendKycStatusEmail, sendComplianceAlertEmail } from "./emailNotifications";
 import { validatePassword, hashPassword, verifyPassword } from "./authUtils";
-import { getPgPosts, createPgPost, deletePgPost, getPgPostById, getPgUsers, ensurePgUser, upsertPgUserPassword, getPgUserByEmail, createPgSession, deletePgSession, createInviteCode, validateInviteCode, consumeInviteCode, deactivateInviteCode, getAllInviteCodes, getInviteCodeByCode } from "./pgDb";
+import { getPgPosts, createPgPost, deletePgPost, getPgPostById, getPgUsers, ensurePgUser, getPgUserByEmail, setupAccountInPgTransaction, createPgSession, deletePgSession, createInviteCode, validateInviteCode, claimInviteCode, deactivateInviteCode, getAllInviteCodes, getInviteCodeByCode } from "./pgDb";
 import { sdk } from "./_core/sdk";
 import { parse as parseCookies } from "cookie";
 
@@ -105,8 +106,18 @@ export const appRouter = router({
           });
         }
 
-        // 3. Resolve the matching MySQL user (needed for openId).
-        const mysqlUser = await getUserByEmail(input.email);
+        // 3. Resolve the matching main-table user.
+        //    If the PG credential row carries an openId (set during password
+        //    signup), look up by that field for a deterministic 1:1 binding.
+        //    Fall back to email lookup only for legacy rows created before this
+        //    field was added; in that case the ambiguity risk is accepted as a
+        //    known migration state rather than a new vulnerability.
+        let mysqlUser = pgUser.openId
+          ? await getUserByOpenId(pgUser.openId)
+          : undefined;
+        if (!mysqlUser) {
+          mysqlUser = await getUserByEmail(input.email);
+        }
         if (!mysqlUser) {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
@@ -165,6 +176,22 @@ export const appRouter = router({
         password: z.string().min(12),
       }))
       .mutation(async ({ input }) => {
+        // 1. Reject immediately if the email is already registered in EITHER
+        //    auth store.  Checking both tables prevents an attacker from
+        //    registering password credentials for an email that exists only in
+        //    the main users table (e.g. via OAuth) but has no PG credential row.
+        const [existingPgUser, existingMainUser] = await Promise.all([
+          getPgUserByEmail(input.email),
+          getUserByEmail(input.email),
+        ]);
+        if (existingPgUser || existingMainUser) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "An account with this email already exists",
+          });
+        }
+
+        // 2. Early invite validation for a user-friendly error before work begins.
         const inviteValidation = await validateInviteCode(input.inviteCode);
         if (!inviteValidation.valid) {
           throw new TRPCError({
@@ -181,12 +208,44 @@ export const appRouter = router({
           });
         }
 
-        // Hash password
         const hashedPassword = await hashPassword(input.password);
-
-        // Create user account in MySQL
         const userId = nanoid();
         const displayName = input.email.split("@")[0];
+
+        // 3. Atomically claim the invite AND insert the PG credential in one
+        //    transaction.  If the invite is concurrently exhausted the whole
+        //    transaction rolls back before the credential row is written.
+        //    If the credential insert hits the unique-email constraint the
+        //    transaction also rolls back, restoring the invite's use count.
+        try {
+          await setupAccountInPgTransaction({
+            inviteCode: input.inviteCode,
+            userId,
+            email: input.email,
+            name: displayName,
+            passwordHash: hashedPassword,
+          });
+        } catch (err: any) {
+          if (err?.message === "INVITE_INVALID") {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Invite code is no longer valid",
+            });
+          }
+          if (err?.code === "23505") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "An account with this email already exists",
+            });
+          }
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Failed to set up account credentials",
+          });
+        }
+
+        // 4. Create main user account.  Runs after the PG transaction succeeds
+        //    so the invite is consumed only when credentials are fully stored.
         const newUser = await upsertUser({
           openId: userId,
           email: input.email,
@@ -201,16 +260,6 @@ export const appRouter = router({
             message: "Failed to create user",
           });
         }
-
-        // Persist email + hashed password in PostgreSQL users table.
-        await upsertPgUserPassword({
-          email: input.email,
-          name: displayName,
-          passwordHash: hashedPassword,
-        });
-
-        // Consume invite code
-        await consumeInviteCode(input.inviteCode, userId);
 
         return {
           success: true,
@@ -243,11 +292,11 @@ export const appRouter = router({
     consume: protectedProcedure
       .input(z.object({ code: z.string().min(1) }))
       .mutation(async ({ input, ctx }) => {
-        const result = await validateInviteCode(input.code);
-        if (!result.valid) {
+        // Use the atomic claim so validate + consume cannot race.
+        const result = await claimInviteCode(input.code, ctx.user.openId);
+        if (!result.claimed) {
           throw new TRPCError({ code: "BAD_REQUEST", message: result.reason });
         }
-        await consumeInviteCode(input.code, ctx.user.openId);
         return { success: true };
       }),
   }),
