@@ -776,9 +776,6 @@ export async function registerDeviceToken(userId: number, token: string, platfor
   const db = await getDb();
   if (!db) return;
 
-  // Deactivate any existing tokens with the same value (could be from another user)
-  await db.update(deviceTokens).set({ active: false }).where(eq(deviceTokens.token, token));
-
   // Upsert: check if this user already has this token
   const existing = await db.select().from(deviceTokens)
     .where(and(eq(deviceTokens.userId, userId), eq(deviceTokens.token, token)))
@@ -793,10 +790,11 @@ export async function registerDeviceToken(userId: number, token: string, platfor
   }
 }
 
-export async function deactivateDeviceToken(token: string) {
+export async function deactivateDeviceToken(userId: number, token: string) {
   const db = await getDb();
   if (!db) return;
-  await db.update(deviceTokens).set({ active: false }).where(eq(deviceTokens.token, token));
+  await db.update(deviceTokens).set({ active: false })
+    .where(and(eq(deviceTokens.userId, userId), eq(deviceTokens.token, token)));
 }
 
 export async function getActiveTokensForUser(userId: number) {

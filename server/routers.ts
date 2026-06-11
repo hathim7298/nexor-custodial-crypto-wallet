@@ -858,8 +858,8 @@ export const appRouter = router({
 
     deactivate: protectedProcedure
       .input(z.object({ token: z.string().min(1) }))
-      .mutation(async ({ input }) => {
-        await deactivateDeviceToken(input.token);
+      .mutation(async ({ input, ctx }) => {
+        await deactivateDeviceToken(ctx.user.id, input.token);
         return { success: true };
       }),
 
