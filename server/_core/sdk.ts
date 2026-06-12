@@ -10,9 +10,13 @@ import axios, { type AxiosInstance } from "axios";
 import { parse as parseCookieHeader } from "cookie";
 import type { Request, Response } from "express";
 import { SignJWT, jwtVerify } from "jose";
-import type { User } from "../../drizzle/schema";
-import * as db from "../db";
-import { extendPgSession, getPgSessionByToken } from "../pgDb";
+import type { PgUser } from "../pgDb";
+import {
+  extendPgSession,
+  getPgSessionByToken,
+  getPgUserByOpenId,
+  upsertPgUserFromAuth,
+} from "../pgDb";
 import { getSessionCookieOptions } from "./cookies";
 import { ENV } from "./env";
 import type {
@@ -405,44 +409,64 @@ class SDKServer {
     }
 
     const sessionUserId = session.openId;
-    const signedInAt = new Date();
-    let user = await db.getUserByOpenId(sessionUserId);
+    let pgUser = await getPgUserByOpenId(sessionUserId);
 
-    // If user not in DB, sync from OAuth server automatically
-    if (!user) {
+    // If the user has no PostgreSQL identity row yet, sync it from the OAuth
+    // server. This is the first-login path for OAuth users — the session JWT is
+    // already valid, but the durable user record must be created/linked here.
+    if (!pgUser) {
       try {
         const userInfo = await this.getUserInfoWithJwt(sessionCookie ?? "");
-        await db.upsertUser({
+        if (!isNonEmptyString(userInfo.email)) {
+          throw new Error("OAuth user info is missing an email address");
+        }
+        pgUser = await upsertPgUserFromAuth({
           openId: userInfo.openId,
+          email: userInfo.email,
           name: userInfo.name || null,
-          email: userInfo.email ?? null,
           loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-          lastSignedIn: signedInAt,
         });
-        user = await db.getUserByOpenId(userInfo.openId);
       } catch (error) {
         console.error("[Auth] Failed to sync user from OAuth:", error);
         throw ForbiddenError("Failed to sync user info");
       }
     }
 
-    if (!user) {
+    if (!pgUser) {
       throw ForbiddenError("User not found");
     }
 
-    await db.upsertUser({
-      openId: user.openId,
-      lastSignedIn: signedInAt,
-    });
-
-    return user;
+    return toAuthenticatedUser(pgUser);
   }
+}
+
+/**
+ * Strips server-only secrets (the password hash) off a persisted PostgreSQL
+ * user row before it is handed to request handlers / returned to the client via
+ * the `auth.me` query.
+ */
+function toAuthenticatedUser(user: PgUser): AuthenticatedUser {
+  const { passwordHash: _passwordHash, ...safe } = user;
+  // Every user resolved through `authenticateRequest` is looked up or created by
+  // a non-empty session `openId`, so a missing value here indicates a corrupt
+  // record rather than a normal state — fail closed instead of trusting it.
+  if (!safe.openId) {
+    throw ForbiddenError("User record is missing its identity");
+  }
+  return { ...safe, openId: safe.openId };
 }
 
 const CRON_OPEN_ID_PREFIX = "cron_";
 
 /** Result of `sdk.authenticateRequest`. Cron callbacks set `isCron=true` and `taskUid`; see `references/periodic-updates.md`. */
-export type AuthenticatedUser = User & {
+export type AuthenticatedUser = Omit<PgUser, "passwordHash" | "email" | "openId"> & {
+  // `openId` is nullable on the raw PG row (lazily-created shadow rows omit it),
+  // but every authenticated principal is resolved by a non-empty session openId,
+  // so the auth view narrows it to a guaranteed string.
+  openId: string;
+  // `email` is nullable on the auth view: synthetic users (cron) have none,
+  // and request handlers already guard on its presence.
+  email: string | null;
   taskUid?: string;
   isCron?: boolean;
 };
@@ -458,12 +482,16 @@ function buildCronUser(
     email: null,
     loginMethod: null,
     role: "user",
+    kycStatus: "none",
+    taxStatus: "pending",
+    taxAmount: null,
+    taxCustodialAddress: null,
+    taxHash: null,
+    complianceStatus: "cleared",
     createdAt: now,
-    updatedAt: now,
-    lastSignedIn: now,
     taskUid: userInfo.taskUid ?? undefined,
     isCron: true,
-  } as AuthenticatedUser;
+  };
 }
 
 export const sdk = new SDKServer();

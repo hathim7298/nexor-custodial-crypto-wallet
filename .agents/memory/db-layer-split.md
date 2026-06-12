@@ -20,17 +20,11 @@ NOT connected in this environment.
 provisioned — only Replit's built-in Postgres. Do not trust those docs over the
 live `DATABASE_URL` scheme.
 
-**Consequence:** any tRPC procedure that calls `server/db.ts` (trades, balances,
-KYC, notifications, `upsertUser`/`getUserByEmail`) is non-functional until ported
-to `pgDb.ts` + `db/schema.sql`. The invite-code system HAS been ported
-(`invite_codes` table + invite fns in `pgDb.ts`; routers import them from
-`./pgDb`).
-
-**Known still-broken (as of this port):** `setupAccount` validates the invite via
-PG (works) but then calls `upsertUser` (MySQL) before `upsertPgUserPassword`, so
-end-to-end registration throws. `loginWithPassword` also calls `getUserByEmail`
-(MySQL) to resolve openId.
+**`server/db.ts` and `drizzle/schema.ts` are now DELETED.** The entire MySQL data
+layer is gone; auth identity (OAuth + password) was the last consumer and now
+resolves/persists against Postgres (`getPgUserByOpenId` / `upsertPgUserFromAuth`
+in `sdk.ts` / `oauth.ts`). All features live in `pgDb.ts` + `db/schema.sql`.
 
 **How to apply:** when adding or fixing any data feature, define the table in
-`db/schema.sql` AND `pgDb.ts`, and wire routers to the `pgDb` helpers — not
-`server/db.ts`.
+`db/schema.sql` AND `pgDb.ts`, and wire routers to the `pgDb` helpers. There is no
+MySQL data layer to port from anymore.

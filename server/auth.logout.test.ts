@@ -20,9 +20,13 @@ function createAuthContext(): { ctx: TrpcContext; clearedCookies: CookieCall[] }
     name: "Sample User",
     loginMethod: "manus",
     role: "user",
+    kycStatus: "none",
+    taxStatus: "pending",
+    taxAmount: null,
+    taxCustodialAddress: null,
+    taxHash: null,
+    complianceStatus: "cleared",
     createdAt: new Date(),
-    updatedAt: new Date(),
-    lastSignedIn: new Date(),
   };
 
   const ctx: TrpcContext = {

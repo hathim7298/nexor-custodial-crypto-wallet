@@ -2,13 +2,6 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
-// Mock the db module (MySQL layer — auth helpers still live here)
-vi.mock("./db", () => ({
-  upsertUser: vi.fn(),
-  getUserByEmail: vi.fn(),
-  getUserByOpenId: vi.fn(),
-}));
-
 // Mock the PostgreSQL layer — invite codes and compliance live in Postgres
 vi.mock("./pgDb", () => ({
   createInviteCode: vi.fn().mockResolvedValue({}),
@@ -46,9 +39,13 @@ function createAdminContext(): TrpcContext {
       name: "Admin",
       loginMethod: "manus",
       role: "admin",
+      kycStatus: "none",
+      taxStatus: "pending",
+      taxAmount: null,
+      taxCustodialAddress: null,
+      taxHash: null,
+      complianceStatus: "cleared",
       createdAt: new Date(),
-      updatedAt: new Date(),
-      lastSignedIn: new Date(),
     },
     req: { protocol: "https", headers: {} } as TrpcContext["req"],
     res: { clearCookie: vi.fn() } as unknown as TrpcContext["res"],
@@ -64,9 +61,13 @@ function createUserContext(): TrpcContext {
       name: "User",
       loginMethod: "manus",
       role: "user",
+      kycStatus: "none",
+      taxStatus: "pending",
+      taxAmount: null,
+      taxCustodialAddress: null,
+      taxHash: null,
+      complianceStatus: "cleared",
       createdAt: new Date(),
-      updatedAt: new Date(),
-      lastSignedIn: new Date(),
     },
     req: { protocol: "https", headers: {} } as TrpcContext["req"],
     res: { clearCookie: vi.fn() } as unknown as TrpcContext["res"],

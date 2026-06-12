@@ -12,9 +12,13 @@ function createAdminContext(): TrpcContext {
     name: "Admin User",
     loginMethod: "manus",
     role: "admin",
+    kycStatus: "none",
+    taxStatus: "pending",
+    taxAmount: null,
+    taxCustodialAddress: null,
+    taxHash: null,
+    complianceStatus: "cleared",
     createdAt: new Date(),
-    updatedAt: new Date(),
-    lastSignedIn: new Date(),
   };
   return {
     user,
@@ -31,9 +35,13 @@ function createUserContext(id = 2): TrpcContext {
     name: `User ${id}`,
     loginMethod: "manus",
     role: "user",
+    kycStatus: "none",
+    taxStatus: "pending",
+    taxAmount: null,
+    taxCustodialAddress: null,
+    taxHash: null,
+    complianceStatus: "cleared",
     createdAt: new Date(),
-    updatedAt: new Date(),
-    lastSignedIn: new Date(),
   };
   return {
     user,

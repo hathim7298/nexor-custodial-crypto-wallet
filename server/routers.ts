@@ -6,11 +6,6 @@ import type { TrpcContext } from "./_core/context";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { nanoid } from "nanoid";
-import {
-  upsertUser,
-  getUserByEmail,
-  getUserByOpenId,
-} from "./db"
 import { getIntegrationStatus, lookupEthTransaction, getUSDCPrice } from "./integrations";
 import { sendTradeConfirmationEmail, sendKycStatusEmail, sendComplianceAlertEmail } from "./emailNotifications";
 import { validatePassword, hashPassword, verifyPassword } from "./authUtils";
@@ -77,13 +72,11 @@ const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
 
 // Resolve the authenticated user to their PostgreSQL `users` row id.
 //
-// `ctx.user.id` is the legacy auth-store id, which is NOT the same as the
-// `users.id` in the live PostgreSQL feature schema (the two stores are linked
-// only by the shared `openId`/`email`). All feature tables (KYC, balances,
-// trades, notifications, device tokens) are keyed by the PG `users.id`, so every
-// self-service procedure must translate the auth identity into the PG id first.
-// `ensurePgUser` resolves by email and lazily creates the row if missing,
-// guaranteeing a stable, consistent id across submit/admin-review/read flows.
+// Auth identity now lives entirely in PostgreSQL, so `ctx.user` already maps to
+// a real `users` row. Resolving by email via `ensurePgUser` (rather than reading
+// `ctx.user.id` directly) keeps a single, stable lookup that also lazily
+// reconstructs the row in the rare case it is missing, guaranteeing a consistent
+// id across submit/admin-review/read flows.
 async function resolvePgUserId(ctx: { user: NonNullable<TrpcContext["user"]> }): Promise<number> {
   if (!ctx.user.email) {
     throw new TRPCError({
@@ -145,22 +138,15 @@ export const appRouter = router({
           });
         }
 
-        // 3. Resolve the matching main-table user.
-        //    If the PG credential row carries an openId (set during password
-        //    signup), look up by that field for a deterministic 1:1 binding.
-        //    Fall back to email lookup only for legacy rows created before this
-        //    field was added; in that case the ambiguity risk is accepted as a
-        //    known migration state rather than a new vulnerability.
-        let mysqlUser = pgUser.openId
-          ? await getUserByOpenId(pgUser.openId)
-          : undefined;
-        if (!mysqlUser) {
-          mysqlUser = await getUserByEmail(input.email);
-        }
-        if (!mysqlUser) {
+        // 3. The PG credential row IS the user record now that auth identity
+        //    lives entirely in PostgreSQL. It must carry a stable openId (set at
+        //    signup) so the issued session can be resolved on later requests via
+        //    getPgUserByOpenId in authenticateRequest.
+        const openId = pgUser.openId;
+        if (!openId) {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
-            message: "Account record not found — please contact support",
+            message: "Account record is missing its identity — please contact support",
           });
         }
 
@@ -174,8 +160,8 @@ export const appRouter = router({
 
         // 5. Issue a signed JWT that embeds the PG session token.
         const jwt = await sdk.createPasswordSessionJwt({
-          openId: mysqlUser.openId,
-          name: mysqlUser.name ?? pgUser.name ?? input.email.split("@")[0],
+          openId,
+          name: pgUser.name ?? input.email.split("@")[0],
           pgSessionToken: sessionToken,
           expiresInMs: PASSWORD_SESSION_TTL_MS,
         });
@@ -215,15 +201,11 @@ export const appRouter = router({
         password: z.string().min(12),
       }))
       .mutation(async ({ input }) => {
-        // 1. Reject immediately if the email is already registered in EITHER
-        //    auth store.  Checking both tables prevents an attacker from
-        //    registering password credentials for an email that exists only in
-        //    the main users table (e.g. via OAuth) but has no PG credential row.
-        const [existingPgUser, existingMainUser] = await Promise.all([
-          getPgUserByEmail(input.email),
-          getUserByEmail(input.email),
-        ]);
-        if (existingPgUser || existingMainUser) {
+        // 1. Reject immediately if the email is already registered. PostgreSQL
+        //    is now the single auth store, so one lookup covers both OAuth and
+        //    password accounts (the unique email constraint is the backstop).
+        const existingPgUser = await getPgUserByEmail(input.email);
+        if (existingPgUser) {
           throw new TRPCError({
             code: "CONFLICT",
             message: "An account with this email already exists",
@@ -283,23 +265,9 @@ export const appRouter = router({
           });
         }
 
-        // 4. Create main user account.  Runs after the PG transaction succeeds
-        //    so the invite is consumed only when credentials are fully stored.
-        const newUser = await upsertUser({
-          openId: userId,
-          email: input.email,
-          name: displayName,
-          loginMethod: "password",
-          lastSignedIn: new Date(),
-        });
-
-        if (!newUser) {
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "Failed to create user",
-          });
-        }
-
+        // The PG transaction above already persisted the full user record
+        // (email, name, password hash, openId, loginMethod) in the single
+        // PostgreSQL auth store, so no further account creation is needed.
         return {
           success: true,
           message: "Account created successfully",

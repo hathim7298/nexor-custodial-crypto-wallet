@@ -1,7 +1,7 @@
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
-import * as db from "../db";
+import { upsertPgUserFromAuth } from "../pgDb";
 import { ENV } from "./env";
 import { NONCE_COOKIE, getNonceCookieOptions, getSessionCookieOptions } from "./cookies";
 import { sdk } from "./sdk";
@@ -87,12 +87,18 @@ export function registerOAuthRoutes(app: Express) {
         return;
       }
 
-      const user = await db.upsertUser({
+      if (!userInfo.email) {
+        // The PostgreSQL identity layer requires a unique email; reject loudly
+        // rather than silently failing to persist the user record.
+        res.status(400).json({ error: "email missing from user info" });
+        return;
+      }
+
+      const user = await upsertPgUserFromAuth({
         openId: userInfo.openId,
+        email: userInfo.email,
         name: userInfo.name || null,
-        email: userInfo.email ?? null,
         loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-        lastSignedIn: new Date(),
       });
 
       if (user?.email) {
