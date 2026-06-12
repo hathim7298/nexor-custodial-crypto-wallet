@@ -31,8 +31,8 @@ export default function InvitePage() {
   }, [codeFromUrl]);
 
   const handleCheck = async (codeToCheck?: string) => {
-    const checkCode = codeToCheck || code;
-    if (!checkCode.trim()) {
+    const checkCode = (codeToCheck ?? code).trim();
+    if (!checkCode) {
       setError("Please enter an invite code");
       return;
     }
@@ -55,8 +55,9 @@ export default function InvitePage() {
 
   const handleSignup = () => {
     // Store the invite code and redirect to signup
-    localStorage.setItem("nexor_invite_code", code);
-    navigate(`/signup?code=${encodeURIComponent(code)}`);
+    const trimmedCode = code.trim();
+    localStorage.setItem("nexor_invite_code", trimmedCode);
+    navigate(`/signup?code=${encodeURIComponent(trimmedCode)}`);
   };
 
   // Redirect authenticated users to dashboard

@@ -69,8 +69,8 @@ export default function SignupPage() {
   }, [isAuthenticated, navigate]);
 
   const handleValidateCode = async (codeToCheck?: string) => {
-    const checkCode = codeToCheck || code;
-    if (!checkCode.trim()) {
+    const checkCode = (codeToCheck ?? code).trim();
+    if (!checkCode) {
       setCodeError("Please enter an invite code");
       return;
     }
@@ -112,13 +112,14 @@ export default function SignupPage() {
     }
 
     setLoading(true);
+    const trimmedCode = code.trim();
     try {
       const result = await setupMutation.mutateAsync({
-        inviteCode: code,
+        inviteCode: trimmedCode,
         email,
         password,
       });
-      setSetupData({ inviteCode: code, email, password });
+      setSetupData({ inviteCode: trimmedCode, email, password });
       setStep("success");
       toast.success("Account created successfully!");
       setTimeout(() => navigate("/dashboard"), 2000);

@@ -384,6 +384,7 @@ export async function setupAccountInPgTransaction(opts: {
 }): Promise<PgUser> {
   const db = getPgDb();
   const now = new Date();
+  const inviteCode = normalizeInviteCode(opts.inviteCode);
 
   return db.transaction(async (tx) => {
     // Step 1: atomically claim the invite (validate + decrement in one UPDATE).
@@ -397,7 +398,7 @@ export async function setupAccountInPgTransaction(opts: {
       })
       .where(
         and(
-          eq(pgInviteCodes.code, opts.inviteCode),
+          eq(pgInviteCodes.code, inviteCode),
           eq(pgInviteCodes.active, true),
           gt(pgInviteCodes.usesLeft, 0),
           sql`(${pgInviteCodes.expiresAt} IS NULL OR ${pgInviteCodes.expiresAt} >= ${now})`
@@ -654,8 +655,22 @@ export async function createInviteCode(
   data: InsertPgInviteCode
 ): Promise<PgInviteCode> {
   const db = getPgDb();
-  const rows = await db.insert(pgInviteCodes).values(data).returning();
+  const rows = await db
+    .insert(pgInviteCodes)
+    .values({ ...data, code: normalizeInviteCode(data.code) })
+    .returning();
   return rows[0];
+}
+
+/**
+ * Normalize a user-supplied invite code before any lookup or claim.  Codes are
+ * routinely copy-pasted, which adds stray leading/trailing whitespace (or a
+ * trailing newline).  Trimming here keeps validation and consumption matching
+ * the same stored row, so a valid code is never wrongly reported "Code not
+ * found" — and the exact same normalized value is used through account setup.
+ */
+export function normalizeInviteCode(code: string): string {
+  return code.trim();
 }
 
 export async function getInviteCodeByCode(
@@ -665,7 +680,7 @@ export async function getInviteCodeByCode(
   const rows = await db
     .select()
     .from(pgInviteCodes)
-    .where(eq(pgInviteCodes.code, code))
+    .where(eq(pgInviteCodes.code, normalizeInviteCode(code)))
     .limit(1);
   return rows[0];
 }
@@ -696,7 +711,7 @@ export async function consumeInviteCode(
       usedAt: new Date(),
       isUsed: sql`CASE WHEN ${pgInviteCodes.usesLeft} - 1 <= 0 THEN true ELSE ${pgInviteCodes.isUsed} END`,
     })
-    .where(eq(pgInviteCodes.code, code));
+    .where(eq(pgInviteCodes.code, normalizeInviteCode(code)));
 }
 
 /**
@@ -724,7 +739,7 @@ export async function claimInviteCode(
     })
     .where(
       and(
-        eq(pgInviteCodes.code, code),
+        eq(pgInviteCodes.code, normalizeInviteCode(code)),
         eq(pgInviteCodes.active, true),
         gt(pgInviteCodes.usesLeft, 0),
         sql`(${pgInviteCodes.expiresAt} IS NULL OR ${pgInviteCodes.expiresAt} >= ${now})`
