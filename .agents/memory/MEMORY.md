@@ -7,3 +7,4 @@
 - [Dependency audit gotchas](dependency-audit.md) — osv fix version may be a deprecated npm "bad release" (check before pinning); pnpm toolchain is corepack/packageManager-driven, not the devDep.
 - [Vitest client setup](vitest-client-setup.md) — suite is server-only by default; client tests need esbuild jsx:automatic + per-file jsdom docblock; don't widen glob to all of client/ (broken tests).
 - [unified auth identity](dual-user-store-identity.md) — auth identity now lives entirely in Postgres; ctx.user IS the pgUsers row and ctx.user.id === pgUsers.id; MySQL layer deleted.
+- [manual drizzle migration](manual-drizzle-migration.md) — how to hand-author a tracked drizzle/pg migration (SQL + snapshot + journal) for changes generate won't produce.
