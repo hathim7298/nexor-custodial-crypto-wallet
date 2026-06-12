@@ -13,8 +13,6 @@ Replit's built-in PostgreSQL database is provisioned for this project. The conne
 | `PGPASSWORD`   | Password                                |
 | `PGDATABASE`   | Database name                           |
 
-> **MySQL note:** `drizzle/schema.ts` and `drizzle.config.ts` are written for an external MySQL/TiDB service. If a MySQL database is ever added, rename its secret to `MYSQL_DATABASE_URL` and update `server/_core/env.ts` and `drizzle.config.ts` accordingly so the two databases stay separate.
-
 ## Schema
 
 The schema is defined in **`server/pgDb.ts`** using Drizzle ORM (`pgTable`). That file is the single source of truth — `db/schema.sql` is kept as a historical reference only.

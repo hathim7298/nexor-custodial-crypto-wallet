@@ -437,10 +437,9 @@ export async function createPgUser(data: InsertPgUser): Promise<PgUser> {
 
 /**
  * Finds or creates a PG users row for an authenticated app user.
- * The app's primary auth uses the MySQL/tRPC layer; this ensures a matching
- * row exists in PostgreSQL so FK constraints on posts.user_id are satisfied.
- * OAuth/JWT users don't have a real password_hash, so a sentinel value is
- * stored — this row is never used for password auth.
+ * This ensures a matching row exists in PostgreSQL so FK constraints on
+ * posts.user_id are satisfied. OAuth/JWT users don't have a real password_hash,
+ * so a sentinel value is stored — this row is never used for password auth.
  */
 export async function ensurePgUser(opts: {
   email: string;

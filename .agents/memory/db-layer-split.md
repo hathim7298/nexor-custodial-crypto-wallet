@@ -1,30 +1,24 @@
 ---
-name: DB layer split (MySQL dead, Postgres live)
-description: Why server/db.ts features silently fail and where data actually lives
+name: PostgreSQL is the only database (MySQL fully removed)
+description: All MySQL scaffolding is gone; server/pgDb.ts + drizzle/pg is the only data layer.
 ---
 
-`server/db.ts` uses the **mysql2** driver (`drizzle(process.env.DATABASE_URL)`),
-but `DATABASE_URL` on Replit is **PostgreSQL**. mysql2 cannot speak the Postgres
-wire protocol, so **every function in `server/db.ts` throws at query time**. Pool
-creation is lazy and does NOT throw, so `getDb()` returns a truthy handle and the
-failure only surfaces when a query actually runs (the `if (!db) return` guards
-never trip).
+This project has ONE database: Replit's built-in **PostgreSQL** on `DATABASE_URL`.
+All MySQL scaffolding has been removed — `server/db.ts`, `drizzle/schema.ts`,
+`drizzle.config.ts` (MySQL dialect), the root `drizzle/*.sql` MySQL migrations +
+`drizzle/meta`, the `mysql2` dependency, and the `MYSQL_DATABASE_URL` env var are
+all gone.
 
-**Live data lives in PostgreSQL via `server/pgDb.ts`** (drizzle/node-postgres on
-`DATABASE_URL`). The tables that actually exist in PG come from `db/schema.sql`,
-applied with `npm run db:migrate` (= `psql -f db/schema.sql`). `drizzle/schema.ts`
-is the MySQL-dialect schema intended for a *future* `MYSQL_DATABASE_URL` and is
-NOT connected in this environment.
+**The only data layer is `server/pgDb.ts`** (drizzle-orm/node-postgres). Schema
+changes are made in `server/pgDb.ts` and migrated with `npm run db:push`
+(drizzle-kit generate + migrate via `drizzle-pg.config.ts`, output in
+`drizzle/pg/`). `db/schema.sql` is historical reference only.
 
-**Why:** the README/threat-model describe the app as MySQL/TiDB, but no MySQL is
-provisioned — only Replit's built-in Postgres. Do not trust those docs over the
-live `DATABASE_URL` scheme.
+**Why:** the original template shipped a MySQL/TiDB Drizzle layer that was never
+connected here (no MySQL provisioned). It was dead weight that kept inviting
+"which database?" confusion, so it was deleted once auth identity moved to PG.
 
-**`server/db.ts` and `drizzle/schema.ts` are now DELETED.** The entire MySQL data
-layer is gone; auth identity (OAuth + password) was the last consumer and now
-resolves/persists against Postgres (`getPgUserByOpenId` / `upsertPgUserFromAuth`
-in `sdk.ts` / `oauth.ts`). All features live in `pgDb.ts` + `db/schema.sql`.
-
-**How to apply:** when adding or fixing any data feature, define the table in
-`db/schema.sql` AND `pgDb.ts`, and wire routers to the `pgDb` helpers. There is no
-MySQL data layer to port from anymore.
+**How to apply:** when adding/fixing any data feature, define the table in
+`server/pgDb.ts` and wire routers to its helpers. There is no MySQL layer to
+port from. Ignore lingering MySQL mentions in `template.json` (an inert
+scaffolding snapshot, not active code).

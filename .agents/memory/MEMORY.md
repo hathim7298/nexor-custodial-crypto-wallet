@@ -3,7 +3,7 @@
 - [Manus OAuth host split](oauth-env-naming.md) — api.manus.im is the RPC API; manus.im is the sign-in portal; don't fall the portal URL back to the API host or login 404s.
 - [express-error-middleware-order](express-error-middleware-order.md) — Express error handlers only catch errors from layers registered BEFORE them; register after the Vite/static catch-all.
 - [manus-storage static assets](manus-storage-assets.md) — /manus-storage/* needs Forge creds; for static brand images (logo) copy into client/public and reference locally.
-- [DB layer split](db-layer-split.md) — server/db.ts (mysql2) is dead against the Postgres DATABASE_URL; live data is in pgDb.ts + db/schema.sql; port features there, not to db.ts.
+- [PostgreSQL is the only DB](db-layer-split.md) — all MySQL scaffolding removed; server/pgDb.ts + drizzle/pg is the sole data layer; define new tables there.
 - [Dependency audit gotchas](dependency-audit.md) — osv fix version may be a deprecated npm "bad release" (check before pinning); pnpm toolchain is corepack/packageManager-driven, not the devDep.
 - [Vitest client setup](vitest-client-setup.md) — suite is server-only by default; client tests need esbuild jsx:automatic + per-file jsdom docblock; don't widen glob to all of client/ (broken tests).
 - [unified auth identity](dual-user-store-identity.md) — auth identity now lives entirely in Postgres; ctx.user IS the pgUsers row and ctx.user.id === pgUsers.id; MySQL layer deleted.
