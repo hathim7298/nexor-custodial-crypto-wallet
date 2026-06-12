@@ -42,8 +42,14 @@ export default function LazyPriceChart({ data, isLoading }: PriceChartProps) {
   const chartWidth = width - padding * 2;
   const chartHeight = height - padding * 2;
 
+  const lastIndex = chartData.length - 1;
+  const getX = (i: number) =>
+    lastIndex === 0
+      ? padding + chartWidth / 2
+      : padding + (i / lastIndex) * chartWidth;
+
   const points = chartData.map((d, i) => {
-    const x = padding + (i / (chartData.length - 1)) * chartWidth;
+    const x = getX(i);
     const y = padding + chartHeight - ((d[1] - min) / range) * chartHeight;
     return { x, y, price: d[1], time: d[0] };
   });
@@ -66,12 +72,17 @@ export default function LazyPriceChart({ data, isLoading }: PriceChartProps) {
   });
 
   // X-axis labels
-  const xLabels = Array.from({ length: 5 }, (_, i) => {
-    const idx = Math.floor((i / 4) * (chartData.length - 1));
-    const x = padding + (idx / (chartData.length - 1)) * chartWidth;
-    const date = new Date(chartData[idx][0]);
-    return { x, label: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }) };
-  });
+  const formatLabelDate = (ts: number) =>
+    new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+  const xLabels =
+    lastIndex === 0
+      ? [{ x: getX(0), label: formatLabelDate(chartData[0][0]) }]
+      : Array.from({ length: 5 }, (_, i) => {
+          const idx = Math.floor((i / 4) * lastIndex);
+          const x = getX(idx);
+          return { x, label: formatLabelDate(chartData[idx][0]) };
+        });
 
   return (
     <div className="overflow-x-auto bg-secondary/20 rounded-lg border border-border/20 p-4">
@@ -116,6 +127,11 @@ export default function LazyPriceChart({ data, isLoading }: PriceChartProps) {
           strokeLinecap="round"
           strokeLinejoin="round"
         />
+
+        {/* Single-point marker */}
+        {points.length === 1 && (
+          <circle cx={points[0].x} cy={points[0].y} r="4" fill={color} />
+        )}
 
         {/* Y-axis labels */}
         {yLabels.map((label, i) => (
