@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
 // LoginPage pulls in tRPC hooks, the sonner toaster, and the OAuth redirect
 // helper. None of those are relevant to the session-expired banner, so we stub
@@ -71,5 +71,47 @@ describe("LoginPage session-expired banner", () => {
 
     expect(screen.getByText(BANNER_TEXT)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /continue to sign in/i })).toBeNull();
+  });
+
+  it("lets an OAuth user switch to the password form via the toggle link", () => {
+    setSearch("?expired=1&method=oauth");
+    render(<LoginPage />);
+
+    // Starts on the OAuth screen.
+    expect(screen.getByRole("button", { name: /continue to sign in/i })).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /sign in with email and password instead/i })
+    );
+
+    // Now the password form is shown and the OAuth button is gone.
+    expect(screen.getByRole("button", { name: /^sign in$/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /continue to sign in/i })).toBeNull();
+  });
+
+  it("lets a password user switch to the OAuth flow via the toggle link", () => {
+    setSearch("?expired=1");
+    render(<LoginPage />);
+
+    // Starts on the password form.
+    expect(screen.getByRole("button", { name: /^sign in$/i })).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /use a different sign-in method/i })
+    );
+
+    // Now the OAuth re-login button is shown and the password form is gone.
+    expect(screen.getByRole("button", { name: /continue to sign in/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^sign in$/i })).toBeNull();
+  });
+
+  it("does not show the toggle link on a normal (non-expired) visit", () => {
+    setSearch("");
+    render(<LoginPage />);
+
+    expect(screen.queryByRole("button", { name: /use a different sign-in method/i })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /sign in with email and password instead/i })
+    ).toBeNull();
   });
 });

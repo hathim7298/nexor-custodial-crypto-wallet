@@ -323,13 +323,30 @@ export default function LoginPage() {
           )}
 
           {step === "credentials" && (
-            <div className="text-center pt-2">
-              <button
-                onClick={() => navigate("/")}
-                className="text-sm text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Back to home
-              </button>
+            <div className="text-center pt-2 space-y-2">
+              {sessionExpired && (
+                <div>
+                  <button
+                    onClick={() => {
+                      setErrors([]);
+                      setOauthRelogin((prev) => !prev);
+                    }}
+                    className="text-sm text-muted-foreground hover:text-foreground transition-colors underline underline-offset-4"
+                  >
+                    {oauthRelogin
+                      ? "Sign in with email and password instead"
+                      : "Use a different sign-in method"}
+                  </button>
+                </div>
+              )}
+              <div>
+                <button
+                  onClick={() => navigate("/")}
+                  className="text-sm text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  Back to home
+                </button>
+              </div>
             </div>
           )}
         </CardContent>
