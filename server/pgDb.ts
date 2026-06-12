@@ -94,24 +94,33 @@ export const pgInviteCodes = pgTable("invite_codes", {
 });
 
 // KYC submissions — identity verification records.
-export const pgKycSubmissions = pgTable("kyc_submissions", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull(),
-  fullName: varchar("full_name", { length: 255 }).notNull(),
-  dateOfBirth: varchar("date_of_birth", { length: 10 }).notNull(),
-  country: varchar("country", { length: 100 }).notNull(),
-  address: text("address"),
-  phone: varchar("phone", { length: 32 }),
-  idType: varchar("id_type", { length: 32 }).notNull(),
-  idNumber: varchar("id_number", { length: 64 }).notNull(),
-  status: varchar("status", { length: 16 }).notNull().default("pending"),
-  rejectionReason: text("rejection_reason"),
-  submittedAt: timestamp("submitted_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
-  reviewedBy: varchar("reviewed_by", { length: 64 }),
-});
+export const pgKycSubmissions = pgTable(
+  "kyc_submissions",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    fullName: varchar("full_name", { length: 255 }).notNull(),
+    dateOfBirth: varchar("date_of_birth", { length: 10 }).notNull(),
+    country: varchar("country", { length: 100 }).notNull(),
+    address: text("address"),
+    phone: varchar("phone", { length: 32 }),
+    idType: varchar("id_type", { length: 32 }).notNull(),
+    idNumber: varchar("id_number", { length: 64 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull().default("pending"),
+    rejectionReason: text("rejection_reason"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewedBy: varchar("reviewed_by", { length: 64 }),
+  },
+  (t) => [
+    index("idx_kyc_submissions_user_submitted").on(
+      t.userId,
+      t.submittedAt.desc()
+    ),
+  ]
+);
 
 // Wallet balances — balance per user per chain.
 export const pgWalletBalances = pgTable(
@@ -132,49 +141,68 @@ export const pgWalletBalances = pgTable(
 );
 
 // Balance transactions — audit log of all balance changes.
-export const pgBalanceTransactions = pgTable("balance_transactions", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull(),
-  chainId: varchar("chain_id", { length: 32 }).notNull(),
-  symbol: varchar("symbol", { length: 16 }).notNull(),
-  amount: varchar("amount", { length: 64 }).notNull(),
-  type: varchar("type", { length: 16 }).notNull(),
-  note: text("note"),
-  createdBy: varchar("created_by", { length: 64 }).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const pgBalanceTransactions = pgTable(
+  "balance_transactions",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    chainId: varchar("chain_id", { length: 32 }).notNull(),
+    symbol: varchar("symbol", { length: 16 }).notNull(),
+    amount: varchar("amount", { length: 64 }).notNull(),
+    type: varchar("type", { length: 16 }).notNull(),
+    note: text("note"),
+    createdBy: varchar("created_by", { length: 64 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("idx_balance_transactions_user_created").on(
+      t.userId,
+      t.createdAt.desc()
+    ),
+  ]
+);
 
 // Trades — buy/sell trades executed by users.
-export const pgTrades = pgTable("trades", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull(),
-  side: varchar("side", { length: 8 }).notNull(),
-  baseCoin: varchar("base_coin", { length: 16 }).notNull(),
-  quoteCoin: varchar("quote_coin", { length: 16 }).notNull(),
-  amount: varchar("amount", { length: 64 }).notNull(),
-  price: varchar("price", { length: 64 }).notNull(),
-  total: varchar("total", { length: 64 }).notNull(),
-  status: varchar("status", { length: 16 }).notNull().default("completed"),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const pgTrades = pgTable(
+  "trades",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    side: varchar("side", { length: 8 }).notNull(),
+    baseCoin: varchar("base_coin", { length: 16 }).notNull(),
+    quoteCoin: varchar("quote_coin", { length: 16 }).notNull(),
+    amount: varchar("amount", { length: 64 }).notNull(),
+    price: varchar("price", { length: 64 }).notNull(),
+    total: varchar("total", { length: 64 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull().default("completed"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("idx_trades_user_created").on(t.userId, t.createdAt.desc())]
+);
 
 // Notifications — in-app notifications (userId = 0 means broadcast to all).
-export const pgNotifications = pgTable("notifications", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull(),
-  title: varchar("title", { length: 255 }).notNull(),
-  message: text("message").notNull(),
-  type: varchar("type", { length: 16 }).notNull().default("info"),
-  isRead: boolean("is_read").notNull().default(false),
-  link: varchar("link", { length: 512 }),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const pgNotifications = pgTable(
+  "notifications",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    title: varchar("title", { length: 255 }).notNull(),
+    message: text("message").notNull(),
+    type: varchar("type", { length: 16 }).notNull().default("info"),
+    isRead: boolean("is_read").notNull().default(false),
+    link: varchar("link", { length: 512 }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("idx_notifications_user_created").on(t.userId, t.createdAt.desc()),
+  ]
+);
 
 // Per-user read receipts for broadcast notifications (userId = 0).
 export const pgNotificationReads = pgTable(
@@ -196,19 +224,23 @@ export const pgNotificationReads = pgTable(
 );
 
 // Device tokens — FCM push notification tokens per user.
-export const pgDeviceTokens = pgTable("device_tokens", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull(),
-  token: varchar("token", { length: 512 }).notNull(),
-  platform: varchar("platform", { length: 16 }).notNull(),
-  active: boolean("active").notNull().default(true),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const pgDeviceTokens = pgTable(
+  "device_tokens",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    token: varchar("token", { length: 512 }).notNull(),
+    platform: varchar("platform", { length: 16 }).notNull(),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("idx_device_tokens_user_id").on(t.userId)]
+);
 
 export type PgUser = typeof pgUsers.$inferSelect;
 export type InsertPgUser = typeof pgUsers.$inferInsert;
