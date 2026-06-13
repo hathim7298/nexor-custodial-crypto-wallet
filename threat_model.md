@@ -2,59 +2,61 @@
 
 ## Project Overview
 
-Nexor Wallet is a TypeScript application with a React + Vite client, an Express + tRPC server, and a hybrid persistence/auth stack. The primary account, invite, balance, KYC, compliance, notification, and trading records are handled through the legacy MySQL-style Drizzle layer in `server/db.ts` / `drizzle/schema.ts`, while password-auth credentials and revocable password sessions live in PostgreSQL via `server/pgDb.ts`. Users authenticate through a Manus OAuth flow or through the invite-gated password setup/login flow, manage account/KYC/compliance state on the server, and create an encrypted multi-chain wallet in the client. The client-side wallet and the server-side account/trading system are separate but share the same user-facing product and trust assumptions.
+Nexor Wallet is a TypeScript application with a React + Vite client, an Express + tRPC server, and a PostgreSQL database accessed through Drizzle in `server/pgDb.ts`. The server handles account creation, password and OAuth authentication, invite management, balances, trading, KYC/compliance state, notifications, and admin operations. The client separately creates and unlocks a non-custodial multi-chain wallet by encrypting the mnemonic in browser storage.
 
 Production assumptions for scans in this repository:
 - Only production-reachable behavior matters; mockup/dev sandbox behavior is out of scope unless code shows it is reachable in production.
 - Replit handles TLS for deployed apps.
-- When deployed publicly, the backend and frontend are internet-reachable; private/password deployments reduce public exposure.
+- This deployment is public, so the backend and frontend are internet-reachable.
 - Mobile Capacitor shells are production clients, not dev-only.
+- Unwired helpers and demo-only components should be ignored unless they are imported into registered production routes.
 
 ## Assets
 
-- **User sessions and identities** — OAuth authorization codes, session cookies, openId values, and user role assignments. Compromise allows account spoofing or privilege abuse.
-- **Wallet secrets** — encrypted mnemonic material, wallet passwords, and derived private-key capability on the client. Compromise allows irreversible theft of crypto assets.
-- **Server-side balances and trade records** — wallet balances, balance transaction history, trade history, compliance flags, and KYC state. Tampering here directly affects financial integrity.
-- **PII and compliance data** — names, emails, phone numbers, addresses, ID numbers, KYC status, and tax/compliance status. Exposure creates regulatory and privacy impact.
-- **Application secrets** — `JWT_SECRET`, database connection string, Forge API credentials, and OAuth configuration. Weak handling can collapse authentication or storage trust boundaries.
-- **Push notification tokens and broadcast notices** — device tokens tied to user accounts plus shared notification state. Abuse can disable delivery or suppress user-visible alerts.
+- **User identities and sessions** — OAuth authorization codes, session cookies, openId values, password-session records, and role assignments. Compromise allows account spoofing or privilege abuse.
+- **Wallet secrets** — encrypted mnemonic material in browser storage, wallet passwords, and derived private-key capability on the client. Compromise allows irreversible theft of crypto assets.
+- **Financial state** — balances, balance transaction history, trade history, compliance flags, tax status, and KYC status stored server-side. Tampering directly affects financial integrity.
+- **PII and compliance data** — names, emails, phone numbers, addresses, ID numbers, KYC submissions, and compliance/tax data. Exposure creates privacy and regulatory impact.
+- **Application secrets** — `JWT_SECRET`, `DATABASE_URL`, Forge API credentials, and OAuth configuration. Weak handling can collapse authentication and storage trust boundaries.
+- **User-authored content and notifications** — posts, push tokens, notification state, and broadcast notices. Exposure or cross-account mutation can leak data or suppress security-relevant alerts.
 
 ## Trust Boundaries
 
 - **Browser/mobile client to server API** — the client is untrusted. All account state, authorization, pricing, and financial operations must be enforced server-side.
 - **Server to OAuth provider** — the app exchanges authorization codes for tokens and imports identity from an external auth service. Callback integrity and session issuance are critical.
-- **Server to database** — the server has direct write access to balances, trades, KYC records, notification state, and user roles. Broken validation or non-atomic updates can corrupt financial state.
-- **Client local storage/device storage** — wallet ciphertext and any unlock material stored on-device must be protected against same-origin script access and misleading security claims.
+- **Server to PostgreSQL** — the server has direct write access to users, sessions, invites, balances, trades, KYC/compliance state, notifications, and posts. Broken validation or non-atomic updates can corrupt financial and identity state.
+- **Client local storage/device storage** — the encrypted wallet vault and any cached runtime user metadata live on the device. Wallet protection depends on the effective strength of the local password and on avoiding same-origin script access.
 - **Authenticated user to admin boundary** — admin procedures manage invites, balances, KYC review, compliance, and notifications. Role enforcement must remain server-side.
-- **Server to Forge/storage services** — server-side credentials can retrieve objects and invoke platform APIs. Public proxy routes must not expose sensitive objects beyond intended audiences.
+- **Server to Forge/storage services** — server-side credentials can proxy object storage and invoke platform APIs. Public proxy routes must not expose sensitive objects beyond intended audiences.
 
 ## Scan Anchors
 
 - Production entry points: `server/_core/index.ts`, `server/routers.ts`, `server/_core/oauth.ts`, `client/src/main.tsx`, `client/src/App.tsx`.
-- Highest-risk areas: session handling in `server/_core/sdk.ts` and `server/_core/oauth.ts`; password/invite onboarding in `auth.setupAccount`, `auth.loginWithPassword`, `server/db.ts`, `server/pgDb.ts`, and `drizzle/schema.ts`; financial state changes in `server/db.ts` and trading/admin mutations in `server/routers.ts`; wallet secret handling in `client/src/lib/wallet.ts`, `client/src/lib/biometrics.ts`, and dashboard/settings pages.
-- Public surfaces: `/api/oauth/callback`, public tRPC auth/setup procedures, public marketing/legal pages.
-- Authenticated surfaces: balance, trading, notifications, compliance, KYC, push-token registration and deactivation.
-- Admin surfaces: invite management, balance adjustment, KYC review, compliance blocking, notification broadcast.
-- Usually ignore unless production reachability is shown: tests, docs/guides, `.local/`, `client/public/__manus__/debug-collector.js`, one-off showcase/demo components, and helper modules that are not imported into registered production routes.
+- Highest-risk areas: session handling in `server/_core/sdk.ts`, `server/_core/oauth.ts`, and `server/_core/cookies.ts`; password/invite onboarding in `auth.loginWithPassword`, `auth.setupAccount`, `server/authUtils.ts`, and `server/pgDb.ts`; financial/admin mutations in `server/routers.ts` and `server/pgDb.ts`; wallet secret handling in `client/src/lib/wallet.ts`, `client/src/lib/biometrics.ts`, and dashboard/settings flows.
+- Public surfaces: `/api/oauth/initiate`, `/api/oauth/callback`, `/api/trpc`, `/manus-storage/*`, public tRPC auth/setup procedures, invite validation, and any public content routes such as `posts.list`.
+- Authenticated surfaces: balances, trading, notifications, compliance, KYC, push-token registration/deactivation, and wallet-adjacent UI state reachable after login.
+- Admin surfaces: invite management, balance adjustment, KYC review, compliance blocking, notification broadcast, and admin reporting routes.
+- Usually ignore unless production reachability is shown: tests, docs/guides, `.local/`, `client/public/__manus__/debug-collector.js`, showcase/demo components, and helper modules not imported into production routes.
+- Do not repropose pure trust-claim or availability mismatches unless they create a concrete exploit path such as unauthorized access, theft, privilege escalation, or material data exposure.
 
 ## Threat Categories
 
 ### Spoofing
 
-The primary spoofing risk is account/session impersonation around OAuth, invite-based password setup, and locally-signed session cookies. The application must bind OAuth callbacks to a server-generated state value, reject unsolicited callbacks, require a strong non-empty signing secret before issuing or accepting session JWTs, ensure password setup cannot claim an existing user's email without proof of control, and ensure every protected request is authenticated with a session created by this deployment.
+The primary spoofing risks are account/session impersonation around OAuth, password login, and long-lived signed session cookies. The application must bind OAuth callbacks to a server-generated nonce, reject unsolicited callbacks, require a strong non-empty signing secret before issuing or accepting session JWTs, and ensure every protected request is authenticated with a session created by this deployment.
 
 ### Tampering
 
-Users can trigger server-side balance changes through trading flows, while admins can directly credit or debit balances. The system must preserve financial integrity with atomic balance updates and transactional trade execution so concurrent requests cannot create, destroy, or double-spend funds. Invite issuance and consumption must also remain atomic so a single invite cannot be overspent through concurrency. The server must compute or validate executable markets itself: clients must not be allowed to choose arbitrary prices, unsupported pairs, or self-referential trades that mint internal balances.
+Users can trigger server-side balance changes through trading flows, while admins can directly credit or debit balances. The system must preserve financial integrity with atomic balance updates and transactional trade execution so concurrent requests cannot create, destroy, or double-spend funds. Invite issuance and consumption must remain atomic so a single invite cannot be overspent through concurrency. The server must compute or validate executable markets itself: clients must not be allowed to choose arbitrary prices, unsupported pairs, or self-referential trades that mint internal balances.
 
 ### Information Disclosure
 
-The most sensitive data in this project is the wallet unlock material on the client and the KYC/compliance data on the server. The application must never store wallet passwords or equivalent decryption secrets in JavaScript-readable storage when presenting them as device-protected, and API responses must remain scoped to the authenticated user or admin role. Push-device identifiers should also be treated as user-scoped state because cross-account mutation can suppress or redirect security-relevant notifications.
+The most sensitive data in this project is the wallet unlock material on the client and the account/KYC/compliance data on the server. The application must never expose user-scoped data through public routes, must keep `auth.me` and similar responses scoped to the authenticated user or admin role, and must treat posts, notification state, and push-device identifiers as user-scoped data unless a route is intentionally public.
 
 ### Denial of Service
 
-Public and authenticated routes rely on external services and database access. The application must keep expensive or state-changing paths bounded so a user cannot degrade availability through unbounded auth attempts, callback abuse, or repeated balance mutations. This is secondary to spoofing/tampering risk in the current repo but still relevant for auth and trading surfaces.
+Public and authenticated routes rely on database access and external services. The application must keep expensive or state-changing paths bounded so an attacker cannot degrade availability through unbounded password attempts, callback abuse, oversized bodies, or repeated financial mutations. This is secondary to spoofing/tampering risk but remains relevant for public auth and API surfaces.
 
 ### Elevation of Privilege
 
-The main privilege-escalation risks are forged sessions, broken admin/user separation, invite/password flows that can attach credentials to another user's email, and abuse of server-side financial mutation paths. Admin operations must require server-verified admin identity, and no fallback or misconfiguration path should allow a regular user to mint a privileged or arbitrary session. Compliance restrictions must also be enforced server-side on every sensitive financial action, not just reflected in the UI or on a single endpoint.
+The main privilege-escalation risks are forged sessions, broken admin/user separation, invite/password flows that can be abused to attach credentials to another user's identity, and misuse of server-side financial mutation paths. Admin operations must require server-verified admin identity, and no fallback or misconfiguration path should allow a regular user to mint a privileged or arbitrary session. Compliance restrictions must be enforced server-side on every sensitive financial action, not only in the UI.
