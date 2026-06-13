@@ -58,9 +58,62 @@ import {
   deactivateDeviceToken,
   getActiveTokensForUser,
   getAllActiveTokens,
+  incrementLoginRateLimit,
+  clearLoginRateLimits,
 } from "./pgDb";
 import { sdk } from "./_core/sdk";
 import { parse as parseCookies } from "cookie";
+
+// ── DB-backed login rate limiter ──────────────────────────────────────────────
+// Attempts are persisted in PostgreSQL so limits survive process restarts and
+// are enforced uniformly across all app instances.
+// Keys: 'ip:<addr>' (per source IP), 'email:<addr>' (per account), 'global'.
+const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15-minute rolling window
+const MAX_ATTEMPTS_PER_IP = 20;
+const MAX_ATTEMPTS_PER_EMAIL = 10;
+const MAX_ATTEMPTS_GLOBAL = 500; // gross-traffic cap across all users
+
+async function checkAndIncrementLoginAttempts(ip: string, email: string): Promise<void> {
+  const emailKey = email.toLowerCase();
+
+  // Increment all three counters in parallel then enforce limits.
+  const [ipCount, emailCount, globalCount] = await Promise.all([
+    incrementLoginRateLimit(`ip:${ip}`, LOGIN_WINDOW_MS),
+    incrementLoginRateLimit(`email:${emailKey}`, LOGIN_WINDOW_MS),
+    incrementLoginRateLimit("global", LOGIN_WINDOW_MS),
+  ]);
+
+  if (globalCount > MAX_ATTEMPTS_GLOBAL) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many login attempts. Please try again later.",
+    });
+  }
+  if (ipCount > MAX_ATTEMPTS_PER_IP) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many login attempts. Please try again later.",
+    });
+  }
+  if (emailCount > MAX_ATTEMPTS_PER_EMAIL) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many login attempts for this account. Please try again later.",
+    });
+  }
+}
+
+async function doResetLoginAttempts(ip: string, email: string): Promise<void> {
+  // Best-effort — failure must not break the login success path.
+  clearLoginRateLimits([`ip:${ip}`, `email:${email.toLowerCase()}`, "global"]).catch(() => {});
+}
+
+// Returns the canonical client IP as determined by Express after trust-proxy
+// has been configured (app.set("trust proxy", 1) in index.ts). Do NOT fall
+// back to raw x-forwarded-for parsing here — Express handles that correctly.
+function getClientIp(req: import("express").Request): string {
+  return req.ip ?? req.socket.remoteAddress ?? "unknown";
+}
 
 // Admin-only procedure
 const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
@@ -120,6 +173,11 @@ export const appRouter = router({
         password: z.string().min(1),
       }))
       .mutation(async ({ input, ctx }) => {
+        const clientIp = getClientIp(ctx.req);
+
+        // 0. Rate-limit before any DB work to slow credential stuffing.
+        await checkAndIncrementLoginAttempts(clientIp, input.email);
+
         // 1. Look up PG user by email.
         const pgUser = await getPgUserByEmail(input.email);
         if (!pgUser || pgUser.passwordHash === "managed_by_app_auth") {
@@ -137,6 +195,9 @@ export const appRouter = router({
             message: "Invalid email or password",
           });
         }
+
+        // Clear rate-limit counters on successful credential check.
+        await doResetLoginAttempts(clientIp, input.email);
 
         // 3. The PG credential row IS the user record now that auth identity
         //    lives entirely in PostgreSQL. It must carry a stable openId (set at
@@ -201,23 +262,25 @@ export const appRouter = router({
         password: z.string().min(12),
       }))
       .mutation(async ({ input }) => {
-        // 1. Reject immediately if the email is already registered. PostgreSQL
-        //    is now the single auth store, so one lookup covers both OAuth and
-        //    password accounts (the unique email constraint is the backstop).
-        const existingPgUser = await getPgUserByEmail(input.email);
-        if (existingPgUser) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "An account with this email already exists",
-          });
-        }
-
-        // 2. Early invite validation for a user-friendly error before work begins.
+        // 1. Validate the invite code first — before revealing whether the email
+        //    is registered. Checking email existence before invite validation
+        //    creates a side channel that lets unauthenticated callers enumerate
+        //    registered accounts with a dummy invite code.
         const inviteValidation = await validateInviteCode(input.inviteCode);
         if (!inviteValidation.valid) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: inviteValidation.reason || "Invalid invite code",
+          });
+        }
+
+        // 2. With a valid invite in hand, reject duplicate emails. PostgreSQL is
+        //    the single auth store, so one lookup covers OAuth and password accounts.
+        const existingPgUser = await getPgUserByEmail(input.email);
+        if (existingPgUser) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "An account with this email already exists",
           });
         }
 

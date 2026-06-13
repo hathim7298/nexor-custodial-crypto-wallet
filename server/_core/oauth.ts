@@ -1,7 +1,8 @@
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
-import { upsertPgUserFromAuth } from "../pgDb";
+import { nanoid } from "nanoid";
+import { upsertPgUserFromAuth, createPgSession } from "../pgDb";
 import { ENV } from "./env";
 import { NONCE_COOKIE, getNonceCookieOptions, getSessionCookieOptions } from "./cookies";
 import { sdk } from "./sdk";
@@ -120,13 +121,24 @@ export function registerOAuthRoutes(app: Express) {
         });
       }
 
-      const sessionToken = await sdk.createSessionToken(userInfo.openId, {
+      // Create a server-side session record so the token can be revoked on
+      // logout or incident response — identical to the password-login path.
+      const pgSessionToken = nanoid(48);
+      await createPgSession({
+        userId: user.id,
+        token: pgSessionToken,
+        expiresAt: new Date(Date.now() + ONE_YEAR_MS),
+      });
+
+      const jwt = await sdk.createPasswordSessionJwt({
+        openId: userInfo.openId,
         name: userInfo.name || "",
+        pgSessionToken,
         expiresInMs: ONE_YEAR_MS,
       });
 
       const cookieOptions = getSessionCookieOptions(req);
-      res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+      res.cookie(COOKIE_NAME, jwt, { ...cookieOptions, maxAge: ONE_YEAR_MS });
 
       res.redirect(302, "/");
     } catch (error) {

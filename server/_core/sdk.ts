@@ -380,8 +380,21 @@ class SDKServer {
       throw ForbiddenError("Invalid session cookie");
     }
 
-    // For password-based sessions: verify the PG session record still exists
-    // (it is deleted on logout, so this also enforces server-side revocation).
+    // Cron sessions are validated separately below (they carry no pgSessionToken).
+    const isCron = session.openId.startsWith(CRON_OPEN_ID_PREFIX);
+
+    // Every non-cron session must carry a server-side session record so that
+    // logout and incident-response revocation work for ALL session types —
+    // including OAuth sessions issued before this requirement was enforced.
+    // Stateless JWTs (no pgSessionToken) are rejected to force re-login and
+    // ensure a revocable record is created. This closes the gap where an
+    // attacker who obtained a legacy stateless cookie could use it indefinitely
+    // even after the real user logs out.
+    if (!isCron && !session.pgSessionToken) {
+      throw ForbiddenError("Session requires re-authentication");
+    }
+
+    // Verify the DB-backed session record still exists (deleted on logout).
     if (session.pgSessionToken) {
       const pgSession = await getPgSessionByToken(session.pgSessionToken);
       if (!pgSession) {
@@ -399,7 +412,7 @@ class SDKServer {
       }
     }
 
-    if (session.openId.startsWith(CRON_OPEN_ID_PREFIX)) {
+    if (isCron) {
       const userInfo = await this.getUserInfoWithJwt(sessionCookie ?? "");
       const taskUid = userInfo.taskUid ?? null;
       if (!taskUid) {

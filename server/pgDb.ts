@@ -58,6 +58,15 @@ export const pgSessions = pgTable(
   ]
 );
 
+// Login rate-limit counters — keyed by 'ip:<addr>', 'email:<addr>', or 'global'.
+// Each row records the window start time and accumulated attempt count.
+// The table is small and accessed only on login attempts, so no index is needed.
+export const pgLoginRateLimits = pgTable("login_rate_limits", {
+  key: text("key").primaryKey(),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+  attemptCount: integer("attempt_count").notNull().default(0),
+});
+
 export const pgPosts = pgTable(
   "posts",
   {
@@ -618,6 +627,57 @@ export async function createPgPost(data: InsertPgPost): Promise<PgPost> {
 export async function deletePgPost(id: number): Promise<void> {
   const db = getPgDb();
   await db.delete(pgPosts).where(eq(pgPosts.id, id));
+}
+
+// ── Login rate-limit helpers ──────────────────────────────────────────────────
+
+/**
+ * Atomically increment the attempt counter for the given key.
+ * If the stored window has expired, it resets to a fresh window.
+ * Returns the new count after incrementing (within the current window).
+ */
+export async function incrementLoginRateLimit(
+  key: string,
+  windowMs: number
+): Promise<number> {
+  const db = getPgDb();
+  const now = new Date();
+  const windowStart = new Date(now.getTime() - windowMs);
+
+  // UPSERT: if no row exists, start a new window with count=1.
+  // If the row's window_start is older than the cutoff, reset the window.
+  // Otherwise increment the existing count.
+  const rows = await db.execute<{ attempt_count: number }>(
+    sql`
+      INSERT INTO login_rate_limits (key, window_start, attempt_count)
+      VALUES (${key}, ${now}, 1)
+      ON CONFLICT (key) DO UPDATE
+        SET
+          window_start   = CASE
+                             WHEN login_rate_limits.window_start < ${windowStart}
+                             THEN ${now}
+                             ELSE login_rate_limits.window_start
+                           END,
+          attempt_count  = CASE
+                             WHEN login_rate_limits.window_start < ${windowStart}
+                             THEN 1
+                             ELSE login_rate_limits.attempt_count + 1
+                           END
+      RETURNING attempt_count
+    `
+  );
+  return (rows.rows[0] as any).attempt_count as number;
+}
+
+/**
+ * Delete rate-limit records for the given keys (e.g. on successful login).
+ */
+export async function clearLoginRateLimits(keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  const db = getPgDb();
+  await db.execute(
+    sql`DELETE FROM login_rate_limits WHERE key = ANY(${keys})`
+  );
 }
 
 // ── Session helpers ─────────────────────────────────────────────────────────
