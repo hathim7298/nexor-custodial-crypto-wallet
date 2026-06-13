@@ -177,7 +177,7 @@ export default function AccountSettings() {
                 <div>
                   <p className="text-sm font-semibold text-foreground">Password Protection</p>
                   <p className="text-xs text-muted-foreground">
-                    Your wallet is protected by a strong password
+                    Your wallet is protected by your wallet password
                   </p>
                 </div>
               </div>

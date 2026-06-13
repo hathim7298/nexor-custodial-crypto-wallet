@@ -80,8 +80,8 @@ const SECURITY_FEATURES = [
     iconClass: "text-neon-cyan",
   },
   {
-    title: "Military-Grade Encryption",
-    description: "AES-256-GCM with PBKDF2 key derivation at 200,000 iterations. The same standard used by governments worldwide.",
+    title: "Strong Encryption Standard",
+    description: "AES-256-GCM with PBKDF2 key derivation at 200,000 iterations. The vault's security is only as strong as the password you choose — use a long, unique password to protect your seed phrase.",
     icon: Shield,
     iconBoxClass: "bg-neon-green/10 border-neon-green/30",
     iconClass: "text-neon-green",

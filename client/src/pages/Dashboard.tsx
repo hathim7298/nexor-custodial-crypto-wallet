@@ -139,9 +139,19 @@ export default function Dashboard() {
     }
   }, [loading, isAuthenticated]);
 
+  function validateWalletPassword(pw: string): string | null {
+    if (pw.length < 12) return "Password must be at least 12 characters";
+    if (!/[A-Z]/.test(pw)) return "Password must contain at least one uppercase letter";
+    if (!/[a-z]/.test(pw)) return "Password must contain at least one lowercase letter";
+    if (!/[0-9]/.test(pw)) return "Password must contain at least one number";
+    if (!/[^A-Za-z0-9]/.test(pw)) return "Password must contain at least one special character";
+    return null;
+  }
+
   async function handleCreateWallet() {
-    if (createPassword.length < 8) {
-      toast.error("Password must be at least 8 characters");
+    const pwError = validateWalletPassword(createPassword);
+    if (pwError) {
+      toast.error(pwError);
       return;
     }
     if (createPassword !== confirmPassword) {
@@ -171,8 +181,9 @@ export default function Dashboard() {
       toast.error("Invalid mnemonic phrase");
       return;
     }
-    if (importPassword.length < 8) {
-      toast.error("Password must be at least 8 characters");
+    const pwError = validateWalletPassword(importPassword);
+    if (pwError) {
+      toast.error(pwError);
       return;
     }
 
@@ -590,13 +601,18 @@ export default function Dashboard() {
                 {newMnemonic}
               </p>
             </div>
-            <input
-              type="password"
-              placeholder="Create a strong password..."
-              value={createPassword}
-              onChange={(e) => setCreatePassword(e.target.value)}
-              className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50"
-            />
+            <div className="space-y-1">
+              <input
+                type="password"
+                placeholder="Create a wallet password..."
+                value={createPassword}
+                onChange={(e) => setCreatePassword(e.target.value)}
+                className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50"
+              />
+              <p className="text-xs text-muted-foreground">
+                Min. 12 characters with uppercase, lowercase, number, and special character.
+              </p>
+            </div>
             <input
               type="password"
               placeholder="Confirm password..."
@@ -636,13 +652,18 @@ export default function Dashboard() {
               onChange={(e) => setImportMnemonic(e.target.value)}
               className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50 min-h-24 resize-none"
             />
-            <input
-              type="password"
-              placeholder="Create a password..."
-              value={importPassword}
-              onChange={(e) => setImportPassword(e.target.value)}
-              className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50"
-            />
+            <div className="space-y-1">
+              <input
+                type="password"
+                placeholder="Create a wallet password..."
+                value={importPassword}
+                onChange={(e) => setImportPassword(e.target.value)}
+                className="w-full px-4 py-2 bg-input/50 border border-border/50 rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-neon-cyan/50"
+              />
+              <p className="text-xs text-muted-foreground">
+                Min. 12 characters with uppercase, lowercase, number, and special character.
+              </p>
+            </div>
             <Button
               onClick={handleImportWallet}
               disabled={isProcessing}
