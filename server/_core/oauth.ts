@@ -36,7 +36,19 @@ export function registerOAuthRoutes(app: Express) {
       return;
     }
 
-    const origin = req.headers.origin ?? `${req.protocol}://${req.headers.host}`;
+    // Behind Replit's proxy, `req.protocol` is "http" and same-origin GET
+    // requests usually omit the Origin header, so the naive fallback produced
+    // an `http://` callback URL that breaks the Manus sign-in. Trust the
+    // proxy-supplied forwarded protocol/host to reconstruct the public origin.
+    const forwardedProto = (req.headers["x-forwarded-proto"] as string | undefined)
+      ?.split(",")[0]
+      ?.trim();
+    const forwardedHost = (req.headers["x-forwarded-host"] as string | undefined)
+      ?.split(",")[0]
+      ?.trim();
+    const proto = forwardedProto || req.protocol;
+    const host = forwardedHost || req.headers.host;
+    const origin = req.headers.origin ?? `${proto}://${host}`;
     const redirectUri = `${origin}/api/oauth/callback`;
 
     const nonce = crypto.randomBytes(32).toString("hex");
