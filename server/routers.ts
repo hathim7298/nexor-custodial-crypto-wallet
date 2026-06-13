@@ -10,7 +10,7 @@ import { getIntegrationStatus, lookupEthTransaction, getUSDCPrice } from "./inte
 import { sendTradeConfirmationEmail, sendKycStatusEmail, sendComplianceAlertEmail } from "./emailNotifications";
 import { validatePassword, hashPassword, verifyPassword } from "./authUtils";
 import {
-  getPgPosts,
+  getPgPostsByUser,
   createPgPost,
   deletePgPost,
   getPgPostById,
@@ -939,10 +939,18 @@ export const appRouter = router({
 
   // PostgreSQL posts — stored in Replit's built-in PostgreSQL database
   posts: router({
-    list: publicProcedure
+    list: protectedProcedure
       .input(z.object({ limit: z.number().int().min(1).max(100).default(50) }))
-      .query(async ({ input }) => {
-        return getPgPosts(input.limit);
+      .query(async ({ input, ctx }) => {
+        if (!ctx.user.email) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "A verified email address is required to list posts.",
+          });
+        }
+        const pgUser = await ensurePgUser({ email: ctx.user.email, name: ctx.user.name });
+        const posts = await getPgPostsByUser(pgUser.id);
+        return posts.slice(0, input.limit);
       }),
 
     create: protectedProcedure
