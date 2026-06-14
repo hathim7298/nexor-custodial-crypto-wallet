@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Loader2, ArrowLeft, Bell, Send, Users, User } from "lucide-react";
+import { Loader2, ArrowLeft, Bell, Send, Users, User, Shield } from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import AdminNav from "@/components/AdminNav";
@@ -26,7 +26,7 @@ const NOTIFICATION_TYPES = [
 ];
 
 export default function AdminNotifications() {
-  const { user, loading } = useAuth();
+  const { user, isAuthenticated, loading } = useAuth();
   const [, navigate] = useLocation();
 
   const [title, setTitle] = useState("");
@@ -35,8 +35,12 @@ export default function AdminNotifications() {
   const [targetUserId, setTargetUserId] = useState<string>("0");
   const [link, setLink] = useState("");
 
-  const usersQuery = trpc.admin.listUsers.useQuery();
-  const notificationsQuery = trpc.admin.listNotifications.useQuery();
+  const usersQuery = trpc.admin.listUsers.useQuery(undefined, {
+    enabled: isAuthenticated && user?.role === "admin",
+  });
+  const notificationsQuery = trpc.admin.listNotifications.useQuery(undefined, {
+    enabled: isAuthenticated && user?.role === "admin",
+  });
 
   const sendMutation = trpc.admin.sendNotification.useMutation({
     onSuccess: () => {
@@ -58,9 +62,21 @@ export default function AdminNotifications() {
     );
   }
 
-  if (!user || user.role !== "admin") {
-    navigate("/dashboard");
-    return null;
+  if (!isAuthenticated || user?.role !== "admin") {
+    return (
+      <div className="min-h-screen bg-[#0a0a0f] flex items-center justify-center px-4">
+        <Card className="w-full max-w-md bg-card/80 backdrop-blur-xl border-border/50">
+          <CardContent className="pt-6 text-center">
+            <Shield className="w-12 h-12 text-destructive mx-auto mb-4" />
+            <h2 className="text-xl font-bold text-foreground mb-2">Access Denied</h2>
+            <p className="text-muted-foreground mb-4">Admin privileges required.</p>
+            <Button onClick={() => navigate("/")} variant="outline">
+              Go Home
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
   }
 
   const handleSend = () => {

@@ -10,3 +10,4 @@
 - [owner admin bootstrap](owner-admin-bootstrap.md) — first prod admin created via a secret-token-gated email+password bootstrap (OAuth was blocked); remove OWNER_BOOTSTRAP_TOKEN after use.
 - [post-login full-reload](post-login-stale-auth-me.md) — after password login use window.location.assign, not client-side navigate, or stale auth.me bounces users back to /login.
 - [OAuth removed](oauth-removed.md) — Manus OAuth deleted; email/password is the only login; session JWTs bind to hardcoded APP_ID in shared/const.ts (don't reintroduce OAuth).
+- [typecheck pre-existing failure](typecheck-preexisting-error.md) — npm run check (tsc) is NOT clean on baseline; LoginPage requires2FA error predates most tasks, don't attribute to your change or fix out of scope.

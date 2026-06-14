@@ -13,9 +13,11 @@ import { toast } from "sonner";
 import AdminNav from "@/components/AdminNav";
 
 export default function AdminKyc() {
-  const { user, loading } = useAuth();
+  const { user, isAuthenticated, loading } = useAuth();
   const [, navigate] = useLocation();
-  const kycQuery = trpc.admin.listKyc.useQuery();
+  const kycQuery = trpc.admin.listKyc.useQuery(undefined, {
+    enabled: isAuthenticated && user?.role === "admin",
+  });
   const approveMutation = trpc.admin.approveKyc.useMutation({
     onSuccess: () => { toast.success("KYC approved"); kycQuery.refetch(); },
     onError: (e) => toast.error(e.message),
@@ -37,9 +39,21 @@ export default function AdminKyc() {
     );
   }
 
-  if (!user || user.role !== "admin") {
-    navigate("/dashboard");
-    return null;
+  if (!isAuthenticated || user?.role !== "admin") {
+    return (
+      <div className="min-h-screen bg-[#0a0a0f] flex items-center justify-center px-4">
+        <Card className="w-full max-w-md bg-card/80 backdrop-blur-xl border-border/50">
+          <CardContent className="pt-6 text-center">
+            <ShieldCheck className="w-12 h-12 text-destructive mx-auto mb-4" />
+            <h2 className="text-xl font-bold text-foreground mb-2">Access Denied</h2>
+            <p className="text-muted-foreground mb-4">Admin privileges required.</p>
+            <Button onClick={() => navigate("/")} variant="outline">
+              Go Home
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
   }
 
   const submissions = kycQuery.data || [];
