@@ -1,11 +1,11 @@
-// The auth SDK reads JWT_SECRET / VITE_APP_ID off `ENV` at import time, so they
-// must be present before `./_core/sdk` is (dynamically) imported below.
+// The auth SDK reads JWT_SECRET off `ENV` at import time, so it must be present
+// before `./_core/sdk` is (dynamically) imported below.
 process.env.JWT_SECRET = "test-session-secret-at-least-32-chars-long";
-process.env.VITE_APP_ID = "test-app";
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { Request, Response } from "express";
 import {
+  APP_ID,
   COOKIE_NAME,
   PASSWORD_SESSION_TTL_MS,
   SESSION_RENEWAL_THRESHOLD_RATIO,
@@ -18,7 +18,6 @@ vi.mock("./pgDb", () => ({
   getPgSessionByToken: vi.fn(),
   extendPgSession: vi.fn(),
   getPgUserByOpenId: vi.fn(),
-  upsertPgUserFromAuth: vi.fn(),
 }));
 
 const { getPgSessionByToken, extendPgSession, getPgUserByOpenId } = await import(
@@ -56,7 +55,7 @@ async function buildSessionCookieHeader(): Promise<string> {
   const jwt = await sdk.signSession(
     {
       openId: OPEN_ID,
-      appId: "test-app",
+      appId: APP_ID,
       name: "Renew User",
       pgSessionToken: PG_SESSION_TOKEN,
     },

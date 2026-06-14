@@ -3,7 +3,7 @@
 ## Core Infrastructure
 - [x] Dark crypto theme (background #0a0a0f, neon accents cyan/green/purple)
 - [x] Database schema (users, invite_codes tables with all required fields)
-- [x] Session-based authentication with Manus OAuth
+- [x] Session-based authentication (email/password)
 - [x] Chain registry module (12 chains with name, symbol, derivation path, RPC, explorer)
 
 ## Invite-Code System

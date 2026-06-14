@@ -103,21 +103,9 @@ describe("sessionExpiry", () => {
       expect(storage.removeItem).toHaveBeenCalledWith(RUNTIME_USER_KEY);
     });
 
-    it("routes OAuth users back into the OAuth flow via method=oauth", async () => {
+    it("always routes expiry to /login?expired=1 regardless of the stored login method", async () => {
       const storage = makeStorage({
         [RUNTIME_USER_KEY]: JSON.stringify({ loginMethod: "manus" }),
-      });
-      const { session, redirect } = setup(undefined, { storage });
-
-      session.handleUnauthorized(unauthorizedError());
-      await vi.waitFor(() => expect(redirect).toHaveBeenCalled());
-
-      expect(redirect).toHaveBeenCalledWith("/login?expired=1&method=oauth");
-    });
-
-    it("does not add method=oauth for password users", async () => {
-      const storage = makeStorage({
-        [RUNTIME_USER_KEY]: JSON.stringify({ loginMethod: "password" }),
       });
       const { session, redirect } = setup(undefined, { storage });
 

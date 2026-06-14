@@ -523,7 +523,7 @@ export async function createPgUser(data: InsertPgUser): Promise<PgUser> {
 /**
  * Finds or creates a PG users row for an authenticated app user.
  * This ensures a matching row exists in PostgreSQL so FK constraints on
- * posts.user_id are satisfied. OAuth/JWT users don't have a real password_hash,
+ * posts.user_id are satisfied. Such shadow rows have no real password_hash,
  * so a sentinel value is stored — this row is never used for password auth.
  */
 export async function ensurePgUser(opts: {
@@ -543,89 +543,6 @@ export async function ensurePgUser(opts: {
       email: opts.email,
       name: opts.name ?? null,
       passwordHash: "managed_by_app_auth",
-    })
-    .returning();
-  return rows[0];
-}
-
-/**
- * Persists / resolves the authenticated user's identity row in PostgreSQL from
- * OAuth (or password-portal) user info. This is now the single source of truth
- * for auth identity — the legacy MySQL `users` table has been removed.
- *
- * Resolution order:
- *   1. by `open_id` — the stable session identity (handles repeat logins).
- *   2. by unique `email` — links an OAuth login to a pre-existing row (e.g. a
- *      password account signing in via OAuth) and backfills its `open_id`.
- *   3. insert a new row.
- *
- * OAuth users have no real password, so a sentinel hash is stored — that row is
- * never accepted by the password-login path. `email` is required because the
- * `users` table enforces a NOT NULL unique email; callers must reject logins
- * that arrive without one rather than silently dropping the user record.
- */
-export async function upsertPgUserFromAuth(opts: {
-  openId: string;
-  email: string;
-  name?: string | null;
-  loginMethod?: string | null;
-}): Promise<PgUser> {
-  const db = getPgDb();
-  const ownerOpenId = process.env.OWNER_OPEN_ID ?? "";
-  const ownerSet =
-    ownerOpenId.length > 0 && opts.openId === ownerOpenId
-      ? { role: "admin" as const }
-      : {};
-
-  const byOpenId = await db
-    .select()
-    .from(pgUsers)
-    .where(eq(pgUsers.openId, opts.openId))
-    .limit(1);
-  if (byOpenId.length > 0) {
-    const existing = byOpenId[0];
-    const rows = await db
-      .update(pgUsers)
-      .set({
-        email: opts.email,
-        name: opts.name ?? existing.name,
-        loginMethod: opts.loginMethod ?? existing.loginMethod,
-        ...ownerSet,
-      })
-      .where(eq(pgUsers.id, existing.id))
-      .returning();
-    return rows[0];
-  }
-
-  const byEmail = await db
-    .select()
-    .from(pgUsers)
-    .where(eq(pgUsers.email, opts.email))
-    .limit(1);
-  if (byEmail.length > 0) {
-    const existing = byEmail[0];
-    const rows = await db
-      .update(pgUsers)
-      .set({
-        openId: opts.openId,
-        name: opts.name ?? existing.name,
-        loginMethod: opts.loginMethod ?? existing.loginMethod,
-        ...ownerSet,
-      })
-      .where(eq(pgUsers.id, existing.id))
-      .returning();
-    return rows[0];
-  }
-
-  const rows = await db
-    .insert(pgUsers)
-    .values({
-      email: opts.email,
-      name: opts.name ?? null,
-      openId: opts.openId,
-      loginMethod: opts.loginMethod ?? null,
-      passwordHash: "managed_by_app_auth",
-      ...ownerSet,
     })
     .returning();
   return rows[0];

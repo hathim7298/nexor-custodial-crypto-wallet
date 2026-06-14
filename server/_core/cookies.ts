@@ -30,18 +30,3 @@ export function getSessionCookieOptions(
     secure: isSecureRequest(req),
   };
 }
-
-export const NONCE_COOKIE = "__oauth_nonce";
-const NONCE_TTL_MS = 10 * 60 * 1000;
-
-export function getNonceCookieOptions(
-  req: Request
-): Pick<CookieOptions, "httpOnly" | "path" | "sameSite" | "secure" | "maxAge"> {
-  return {
-    httpOnly: true,
-    path: "/",
-    sameSite: "lax",
-    secure: isSecureRequest(req),
-    maxAge: NONCE_TTL_MS,
-  };
-}

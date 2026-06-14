@@ -53,8 +53,6 @@ externalPort = 3001
 [userenv]
 
 [userenv.shared]
-VITE_APP_ID = "BfWYHL8HA29GcjkkwHsA4q"
-VITE_OAUTH_PORTAL_URL = "https://manus.im"
 
 [userenv.development]
 

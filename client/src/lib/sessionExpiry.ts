@@ -5,8 +5,6 @@ import { UNAUTHED_ERR_MSG } from "@shared/const";
 // whether a now-empty session means "expired mid-visit" vs "never logged in".
 export const RUNTIME_USER_KEY = "manus-runtime-user-info";
 
-type StoredUser = { loginMethod?: string | null };
-
 export interface SessionExpiryDeps {
   // The session cookie is httpOnly, so it can only be cleared server-side.
   // auth.logout clears the cookie and revokes the underlying session record.
@@ -50,11 +48,11 @@ export function createSessionExpiry(deps: SessionExpiryDeps): SessionExpiry {
 
   // Reads the cached user object (if any) saved by useAuth. Returns null when
   // the visitor was never authenticated or the stored value can't be parsed.
-  const getStoredUser = (): StoredUser | null => {
+  const getStoredUser = (): unknown => {
     try {
       const raw = storage?.getItem(RUNTIME_USER_KEY);
       if (!raw) return null;
-      return JSON.parse(raw) as StoredUser;
+      return JSON.parse(raw) as unknown;
     } catch {
       return null;
     }
@@ -62,19 +60,9 @@ export function createSessionExpiry(deps: SessionExpiryDeps): SessionExpiry {
 
   const wasAuthenticated = (): boolean => getStoredUser() != null;
 
-  // Password logins set loginMethod to "password"; OAuth logins set it to the
-  // provider platform (or null). Anything that isn't "password" is treated as
-  // OAuth so we can route those users back into the OAuth flow on expiry.
-  const usedOAuthLogin = (user: StoredUser | null): boolean =>
-    user != null && user.loginMethod !== "password";
-
   const handleSessionExpired = async (): Promise<void> => {
     if (sessionExpiryInProgress) return;
     sessionExpiryInProgress = true;
-
-    // Capture the original login method before we clear local state so we can
-    // route OAuth users back into the OAuth flow instead of a password form.
-    const oauthUser = usedOAuthLogin(getStoredUser());
 
     try {
       await deps.logout();
@@ -95,9 +83,7 @@ export function createSessionExpiry(deps: SessionExpiryDeps): SessionExpiry {
       return;
     }
 
-    const params = new URLSearchParams({ expired: "1" });
-    if (oauthUser) params.set("method", "oauth");
-    redirect(`/login?${params}`);
+    redirect("/login?expired=1");
   };
 
   const handleUnauthorized = (error: unknown): void => {

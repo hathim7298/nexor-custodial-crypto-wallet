@@ -1,6 +1,11 @@
 export const COOKIE_NAME = "app_session_id";
+/**
+ * Stable application identifier embedded in every session JWT and verified on
+ * each request. Kept as an internal constant so sessions stay bound to this app
+ * with no external auth dependency.
+ */
+export const APP_ID = "nexor-wallet";
 export const ONE_YEAR_MS = 1000 * 60 * 60 * 24 * 365;
-export const AXIOS_TIMEOUT_MS = 30_000;
 
 /** TTL for password-based, DB-backed sessions (rows in the `sessions` table). */
 export const PASSWORD_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;

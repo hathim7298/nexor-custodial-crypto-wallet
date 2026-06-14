@@ -349,7 +349,7 @@ export const appRouter = router({
         }
 
         // 2. With a valid invite in hand, reject duplicate emails. PostgreSQL is
-        //    the single auth store, so one lookup covers OAuth and password accounts.
+        //    the single auth store, so one lookup covers every account.
         const existingPgUser = await getPgUserByEmail(input.email);
         if (existingPgUser) {
           throw new TRPCError({

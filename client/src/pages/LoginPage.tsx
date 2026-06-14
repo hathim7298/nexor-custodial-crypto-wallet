@@ -3,10 +3,9 @@ import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Lock, Mail, Eye, EyeOff, Loader2, CheckCircle, AlertCircle, LogIn } from "lucide-react";
+import { Lock, Mail, Eye, EyeOff, Loader2, CheckCircle, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { redirectToOAuth } from "@/const";
 
 type LoginStep = "credentials" | "2fa" | "success";
 
@@ -20,15 +19,12 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [oauthRelogin, setOauthRelogin] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("expired") === "1") {
       setSessionExpired(true);
-      // OAuth users have no password — offer them the OAuth flow instead.
-      setOauthRelogin(params.get("method") === "oauth");
       toast.info("Your session expired. Please sign in again.");
     }
   }, []);
@@ -61,7 +57,7 @@ export default function LoginPage() {
         // Use a full-page load (not client-side navigation) so the auth.me
         // query re-runs fresh with the newly-set session cookie. A client-side
         // navigate would keep the stale "unauthenticated" auth.me result and the
-        // dashboard guard would bounce the user into the OAuth flow.
+        // dashboard guard would bounce the user back to the login page.
         setTimeout(() => {
           window.location.assign("/dashboard");
         }, 2000);
@@ -71,19 +67,6 @@ export default function LoginPage() {
       setErrors([errorMessage]);
       toast.error(errorMessage);
     } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleOAuthRelogin() {
-    setErrors([]);
-    setLoading(true);
-    try {
-      await redirectToOAuth();
-    } catch (error: any) {
-      const errorMessage = error.message || "Failed to start sign-in";
-      setErrors([errorMessage]);
-      toast.error(errorMessage);
       setLoading(false);
     }
   }
@@ -129,8 +112,7 @@ export default function LoginPage() {
             {step === "success" && "Welcome Back"}
           </CardTitle>
           <CardDescription className="text-muted-foreground">
-            {step === "credentials" && oauthRelogin && "Continue with your original sign-in provider"}
-            {step === "credentials" && !oauthRelogin && "Secure access to your Nexor Wallet"}
+            {step === "credentials" && "Secure access to your Nexor Wallet"}
             {step === "2fa" && "Enter the code from your authenticator app"}
             {step === "success" && "Redirecting to your dashboard..."}
           </CardDescription>
@@ -146,40 +128,7 @@ export default function LoginPage() {
             </div>
           )}
 
-          {step === "credentials" && oauthRelogin && (
-            <div className="space-y-4">
-              {errors.length > 0 && (
-                <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20">
-                  {errors.map((error, i) => (
-                    <p key={i} className="text-sm text-destructive">
-                      {error}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              <Button
-                type="button"
-                onClick={handleOAuthRelogin}
-                disabled={loading}
-                className="w-full bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Redirecting...
-                  </>
-                ) : (
-                  <>
-                    <LogIn className="w-4 h-4 mr-2" />
-                    Continue to sign in
-                  </>
-                )}
-              </Button>
-            </div>
-          )}
-
-          {step === "credentials" && !oauthRelogin && (
+          {step === "credentials" && (
             <form onSubmit={handleLogin} className="space-y-4">
               {/* Email Input */}
               <div className="space-y-2">
@@ -333,30 +282,13 @@ export default function LoginPage() {
           )}
 
           {step === "credentials" && (
-            <div className="text-center pt-2 space-y-2">
-              {sessionExpired && (
-                <div>
-                  <button
-                    onClick={() => {
-                      setErrors([]);
-                      setOauthRelogin((prev) => !prev);
-                    }}
-                    className="text-sm text-muted-foreground hover:text-foreground transition-colors underline underline-offset-4"
-                  >
-                    {oauthRelogin
-                      ? "Sign in with email and password instead"
-                      : "Use a different sign-in method"}
-                  </button>
-                </div>
-              )}
-              <div>
-                <button
-                  onClick={() => navigate("/")}
-                  className="text-sm text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  Back to home
-                </button>
-              </div>
+            <div className="text-center pt-2">
+              <button
+                onClick={() => navigate("/")}
+                className="text-sm text-muted-foreground hover:text-foreground transition-colors"
+              >
+                Back to home
+              </button>
             </div>
           )}
         </CardContent>

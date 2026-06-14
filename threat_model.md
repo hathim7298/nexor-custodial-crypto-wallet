@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Nexor Wallet is a TypeScript application with a React + Vite client, an Express + tRPC server, and a PostgreSQL database accessed through Drizzle in `server/pgDb.ts`. The server handles account creation, password and OAuth authentication, invite management, balances, trading, KYC/compliance state, notifications, and admin operations. The client separately creates and unlocks a non-custodial multi-chain wallet by encrypting the mnemonic in browser storage.
+Nexor Wallet is a TypeScript application with a React + Vite client, an Express + tRPC server, and a PostgreSQL database accessed through Drizzle in `server/pgDb.ts`. The server handles account creation, email/password authentication, invite management, balances, trading, KYC/compliance state, notifications, and admin operations. The client separately creates and unlocks a non-custodial multi-chain wallet by encrypting the mnemonic in browser storage.
 
 Production assumptions for scans in this repository:
 - Only production-reachable behavior matters; mockup/dev sandbox behavior is out of scope unless code shows it is reachable in production.
@@ -13,17 +13,16 @@ Production assumptions for scans in this repository:
 
 ## Assets
 
-- **User identities and sessions** — OAuth authorization codes, session cookies, openId values, password-session records, and role assignments. Compromise allows account spoofing or privilege abuse.
+- **User identities and sessions** — session cookies, openId values, password-session records, and role assignments. Compromise allows account spoofing or privilege abuse.
 - **Wallet secrets** — encrypted mnemonic material in browser storage, wallet passwords, and derived private-key capability on the client. Compromise allows irreversible theft of crypto assets.
 - **Financial state** — balances, balance transaction history, trade history, compliance flags, tax status, and KYC status stored server-side. Tampering directly affects financial integrity.
 - **PII and compliance data** — names, emails, phone numbers, addresses, ID numbers, KYC submissions, and compliance/tax data. Exposure creates privacy and regulatory impact.
-- **Application secrets** — `JWT_SECRET`, `DATABASE_URL`, Forge API credentials, and OAuth configuration. Weak handling can collapse authentication and storage trust boundaries.
+- **Application secrets** — `JWT_SECRET`, `DATABASE_URL`, and Forge API credentials. Weak handling can collapse authentication and storage trust boundaries.
 - **User-authored content and notifications** — posts, push tokens, notification state, and broadcast notices. Exposure or cross-account mutation can leak data or suppress security-relevant alerts.
 
 ## Trust Boundaries
 
 - **Browser/mobile client to server API** — the client is untrusted. All account state, authorization, pricing, and financial operations must be enforced server-side.
-- **Server to OAuth provider** — the app exchanges authorization codes for tokens and imports identity from an external auth service. Callback integrity and session issuance are critical.
 - **Server to PostgreSQL** — the server has direct write access to users, sessions, invites, balances, trades, KYC/compliance state, notifications, and posts. Broken validation or non-atomic updates can corrupt financial and identity state.
 - **Client local storage/device storage** — the encrypted wallet vault and any cached runtime user metadata live on the device. Wallet protection depends on the effective strength of the local password and on avoiding same-origin script access.
 - **Authenticated user to admin boundary** — admin procedures manage invites, balances, KYC review, compliance, and notifications. Role enforcement must remain server-side.
@@ -31,9 +30,9 @@ Production assumptions for scans in this repository:
 
 ## Scan Anchors
 
-- Production entry points: `server/_core/index.ts`, `server/routers.ts`, `server/_core/oauth.ts`, `client/src/main.tsx`, `client/src/App.tsx`.
-- Highest-risk areas: session handling in `server/_core/sdk.ts`, `server/_core/oauth.ts`, and `server/_core/cookies.ts`; password/invite onboarding in `auth.loginWithPassword`, `auth.setupAccount`, `server/authUtils.ts`, and `server/pgDb.ts`; financial/admin mutations in `server/routers.ts` and `server/pgDb.ts`; wallet secret handling in `client/src/lib/wallet.ts`, `client/src/lib/biometrics.ts`, and dashboard/settings flows.
-- Public surfaces: `/api/oauth/initiate`, `/api/oauth/callback`, `/api/trpc`, `/manus-storage/*`, public tRPC auth/setup procedures, invite validation, and any public content routes such as `posts.list`.
+- Production entry points: `server/_core/index.ts`, `server/routers.ts`, `client/src/main.tsx`, `client/src/App.tsx`.
+- Highest-risk areas: session handling in `server/_core/sdk.ts` and `server/_core/cookies.ts`; password/invite onboarding in `auth.loginWithPassword`, `auth.setupAccount`, `server/authUtils.ts`, and `server/pgDb.ts`; financial/admin mutations in `server/routers.ts` and `server/pgDb.ts`; wallet secret handling in `client/src/lib/wallet.ts`, `client/src/lib/biometrics.ts`, and dashboard/settings flows.
+- Public surfaces: `/api/trpc`, `/manus-storage/*`, public tRPC auth/setup procedures, invite validation, and any public content routes such as `posts.list`.
 - Authenticated surfaces: balances, trading, notifications, compliance, KYC, push-token registration/deactivation, and wallet-adjacent UI state reachable after login.
 - Admin surfaces: invite management, balance adjustment, KYC review, compliance blocking, notification broadcast, and admin reporting routes.
 - Usually ignore unless production reachability is shown: tests, docs/guides, `.local/`, `client/public/__manus__/debug-collector.js`, showcase/demo components, and helper modules not imported into production routes.
@@ -43,7 +42,7 @@ Production assumptions for scans in this repository:
 
 ### Spoofing
 
-The primary spoofing risks are account/session impersonation around OAuth, password login, and long-lived signed session cookies. The application must bind OAuth callbacks to a server-generated nonce, reject unsolicited callbacks, require a strong non-empty signing secret before issuing or accepting session JWTs, and ensure every protected request is authenticated with a session created by this deployment.
+The primary spoofing risks are account/session impersonation around password login and long-lived signed session cookies. The application must require a strong non-empty signing secret before issuing or accepting session JWTs, bind every session JWT to this app's identifier, reject stateless/legacy tokens that have no backing database session, and ensure every protected request is authenticated with a session created by this deployment.
 
 ### Tampering
 
@@ -55,7 +54,7 @@ The most sensitive data in this project is the wallet unlock material on the cli
 
 ### Denial of Service
 
-Public and authenticated routes rely on database access and external services. The application must keep expensive or state-changing paths bounded so an attacker cannot degrade availability through unbounded password attempts, callback abuse, oversized bodies, or repeated financial mutations. This is secondary to spoofing/tampering risk but remains relevant for public auth and API surfaces.
+Public and authenticated routes rely on database access and external services. The application must keep expensive or state-changing paths bounded so an attacker cannot degrade availability through unbounded password attempts, oversized bodies, or repeated financial mutations. This is secondary to spoofing/tampering risk but remains relevant for public auth and API surfaces.
 
 ### Elevation of Privilege
 
