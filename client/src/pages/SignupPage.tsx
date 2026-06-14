@@ -16,6 +16,10 @@ export default function SignupPage() {
   const searchString = useSearch();
   const params = new URLSearchParams(searchString);
   const codeFromUrl = params.get("code") || "";
+  // Owner bootstrap shortcut: `/signup?owner=1` skips the invite step so the
+  // configured owner can create the first admin account with just email +
+  // password. The server still enforces who actually becomes an admin.
+  const isOwnerSetup = params.get("owner") === "1";
 
   // Step 1: Invite Code
   const [code, setCode] = useState(codeFromUrl);
@@ -25,6 +29,7 @@ export default function SignupPage() {
 
   // Step 2: Password
   const [email, setEmail] = useState("");
+  const [bootstrapToken, setBootstrapToken] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -40,7 +45,7 @@ export default function SignupPage() {
   // Store setup data temporarily
   const [setupData, setSetupData] = useState<{ inviteCode: string; email: string; password: string } | null>(null);
 
-  const [step, setStep] = useState<SignupStep>("invite");
+  const [step, setStep] = useState<SignupStep>(isOwnerSetup ? "password" : "invite");
   const [loading, setLoading] = useState(false);
 
   const passwordRequirements = [
@@ -111,18 +116,27 @@ export default function SignupPage() {
       return;
     }
 
+    if (isOwnerSetup && !bootstrapToken.trim()) {
+      setPasswordError("Setup token is required");
+      return;
+    }
+
     setLoading(true);
-    const trimmedCode = code.trim();
+    // In owner-bootstrap mode there is no invite; send a placeholder the server
+    // ignores for the configured owner email.
+    const trimmedCode = isOwnerSetup ? "owner-bootstrap" : code.trim();
     try {
       const result = await setupMutation.mutateAsync({
         inviteCode: trimmedCode,
         email,
         password,
+        bootstrapToken: isOwnerSetup ? bootstrapToken.trim() : undefined,
       });
       setSetupData({ inviteCode: trimmedCode, email, password });
       setStep("success");
       toast.success("Account created successfully!");
-      setTimeout(() => navigate("/dashboard"), 2000);
+      // Owner accounts aren't auto-logged-in; send them to sign in.
+      setTimeout(() => navigate(isOwnerSetup ? "/login" : "/dashboard"), 2000);
     } catch (error: any) {
       setPasswordError(error.message || "Failed to create account");
       toast.error(error.message || "Failed to create account");
@@ -157,12 +171,12 @@ export default function SignupPage() {
           </div>
           <CardTitle className="text-2xl font-bold text-foreground">
             {step === "invite" && "Enter Invite Code"}
-            {step === "password" && "Create Your Account"}
+            {step === "password" && (isOwnerSetup ? "Create Owner Account" : "Create Your Account")}
             {step === "success" && "Welcome!"}
           </CardTitle>
           <CardDescription className="text-muted-foreground text-xs mt-2">
             {step === "invite" && "Nexor Wallet is invite-only"}
-            {step === "password" && "Create a secure password"}
+            {step === "password" && (isOwnerSetup ? "Set up your admin account" : "Create a secure password")}
             {step === "success" && "Account created successfully!"}
           </CardDescription>
 
@@ -209,6 +223,24 @@ export default function SignupPage() {
           {/* Step 2: Password */}
           {step === "password" && (
             <form onSubmit={handleSetupPassword} className="space-y-4">
+              {isOwnerSetup && (
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-foreground flex items-center gap-2">
+                    <Lock className="w-4 h-4" />
+                    Setup Token
+                  </label>
+                  <Input
+                    type="password"
+                    placeholder="Paste your one-time setup token"
+                    value={bootstrapToken}
+                    onChange={(e) => setBootstrapToken(e.target.value)}
+                    className="bg-input/50 border-border/50 text-foreground placeholder:text-muted-foreground/50 font-mono"
+                    autoComplete="off"
+                    spellCheck="false"
+                    required
+                  />
+                </div>
+              )}
               <div className="space-y-2">
                 <label className="text-sm font-medium text-foreground flex items-center gap-2">
                   <Mail className="w-4 h-4" />
@@ -351,7 +383,7 @@ export default function SignupPage() {
             <div className="text-center pt-2">
               <button
                 onClick={() => {
-                  if (step === "password") {
+                  if (step === "password" && !isOwnerSetup) {
                     setStep("invite");
                     setCodeValidated(false);
                   } else {

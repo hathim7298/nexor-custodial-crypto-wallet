@@ -2,6 +2,7 @@ import { COOKIE_NAME, PASSWORD_SESSION_TTL_MS } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
+import { ENV } from "./_core/env";
 import type { TrpcContext } from "./_core/context";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -60,9 +61,12 @@ import {
   getAllActiveTokens,
   incrementLoginRateLimit,
   clearLoginRateLimits,
+  hasAnyAdminUser,
+  insertOwnerAdminAccount,
 } from "./pgDb";
 import { sdk } from "./_core/sdk";
 import { parse as parseCookies } from "cookie";
+import { timingSafeEqual } from "node:crypto";
 
 // ── DB-backed login rate limiter ──────────────────────────────────────────────
 // Attempts are persisted in PostgreSQL so limits survive process restarts and
@@ -113,6 +117,15 @@ async function doResetLoginAttempts(ip: string, email: string): Promise<void> {
 // back to raw x-forwarded-for parsing here — Express handles that correctly.
 function getClientIp(req: import("express").Request): string {
   return req.ip ?? req.socket.remoteAddress ?? "unknown";
+}
+
+// Constant-time string comparison for secret/token checks so a caller cannot
+// learn how much of a secret matched by measuring response timing.
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ab.length !== bb.length) return false;
+  return timingSafeEqual(ab, bb);
 }
 
 // Admin-only procedure
@@ -260,8 +273,69 @@ export const appRouter = router({
         inviteCode: z.string().min(1),
         email: z.string().email(),
         password: z.string().min(12),
+        // Only used by the gated owner-bootstrap path; ignored otherwise.
+        bootstrapToken: z.string().optional(),
       }))
       .mutation(async ({ input }) => {
+        // 0. Owner bootstrap: a one-time path to create the FIRST admin account
+        //    without an invite. Because it grants admin, it is broken-access-
+        //    control-sensitive and is gated by BOTH a high-entropy secret
+        //    (OWNER_BOOTSTRAP_TOKEN) and the configured OWNER_EMAIL, and only
+        //    while no admin exists yet. The token — not the email — is the proof
+        //    of authority: knowing the owner's email is never enough. The path
+        //    closes permanently once any admin exists, and the feature is off
+        //    unless the token env var is set. The client `?owner=1` shortcut
+        //    only changes which form is shown, never who becomes admin.
+        const bootstrapToken = ENV.ownerBootstrapToken;
+        const ownerEmail = ENV.ownerEmail.trim().toLowerCase();
+        const canonicalEmail = input.email.trim().toLowerCase();
+        const providedToken = (input.bootstrapToken ?? "").trim();
+        const isOwnerBootstrap =
+          bootstrapToken.length > 0 &&
+          ownerEmail.length > 0 &&
+          canonicalEmail === ownerEmail &&
+          safeEqual(providedToken, bootstrapToken);
+        if (isOwnerBootstrap && !(await hasAnyAdminUser())) {
+          if (await getPgUserByEmail(canonicalEmail)) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "An account with this email already exists",
+            });
+          }
+          const ownerPasswordValidation = validatePassword(input.password);
+          if (!ownerPasswordValidation.valid) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                ownerPasswordValidation.errors[0] ||
+                "Password does not meet requirements",
+            });
+          }
+          try {
+            await insertOwnerAdminAccount({
+              email: canonicalEmail,
+              name: canonicalEmail.split("@")[0],
+              passwordHash: await hashPassword(input.password),
+              openId: nanoid(),
+            });
+          } catch (err: any) {
+            if (err?.code === "23505") {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "An account with this email already exists",
+              });
+            }
+            throw new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Failed to create owner account",
+            });
+          }
+          return {
+            success: true,
+            message: "Owner admin account created successfully",
+          };
+        }
+
         // 1. Validate the invite code first — before revealing whether the email
         //    is registered. Checking email existence before invite validation
         //    creates a side channel that lets unauthenticated callers enumerate

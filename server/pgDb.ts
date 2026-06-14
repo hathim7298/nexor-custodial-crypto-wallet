@@ -365,6 +365,49 @@ export async function getPgUsers(): Promise<PgUser[]> {
   return db.select().from(pgUsers).orderBy(desc(pgUsers.createdAt));
 }
 
+/**
+ * Returns true if any user with the `admin` role exists. Used to gate the
+ * one-time owner bootstrap so the privileged setup path closes permanently
+ * once an administrator account exists.
+ */
+export async function hasAnyAdminUser(): Promise<boolean> {
+  const db = getPgDb();
+  const rows = await db
+    .select({ id: pgUsers.id })
+    .from(pgUsers)
+    .where(eq(pgUsers.role, "admin"))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * Inserts the owner's admin credential row. Used exclusively by the gated
+ * owner-bootstrap path in `auth.setupAccount`, which has already verified that
+ * the email matches the configured OWNER_EMAIL and that no admin exists yet.
+ * A duplicate-email unique-constraint violation (23505) propagates to the
+ * caller, serializing concurrent bootstrap attempts down to a single admin.
+ */
+export async function insertOwnerAdminAccount(opts: {
+  email: string;
+  name?: string | null;
+  passwordHash: string;
+  openId: string;
+}): Promise<PgUser> {
+  const db = getPgDb();
+  const rows = await db
+    .insert(pgUsers)
+    .values({
+      email: opts.email,
+      name: opts.name ?? null,
+      passwordHash: opts.passwordHash,
+      openId: opts.openId,
+      loginMethod: "password",
+      role: "admin",
+    })
+    .returning();
+  return rows[0];
+}
+
 export async function getPgUserById(id: number): Promise<PgUser | undefined> {
   const db = getPgDb();
   const rows = await db
