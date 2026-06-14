@@ -58,7 +58,13 @@ export default function LoginPage() {
         toast.success("Check your authenticator app for the 6-digit code");
       } else {
         setStep("success");
-        setTimeout(() => navigate("/dashboard"), 2000);
+        // Use a full-page load (not client-side navigation) so the auth.me
+        // query re-runs fresh with the newly-set session cookie. A client-side
+        // navigate would keep the stale "unauthenticated" auth.me result and the
+        // dashboard guard would bounce the user into the OAuth flow.
+        setTimeout(() => {
+          window.location.assign("/dashboard");
+        }, 2000);
       }
     } catch (error: any) {
       const errorMessage = error.message || "Login failed";
@@ -90,7 +96,11 @@ export default function LoginPage() {
     try {
       await verify2FAMutation.mutateAsync({ email, code: twoFACode });
       setStep("success");
-      setTimeout(() => navigate("/dashboard"), 2000);
+      // Full-page load so auth.me re-runs with the new session cookie (see note
+      // in handleLogin); a client-side navigate keeps the stale auth state.
+      setTimeout(() => {
+        window.location.assign("/dashboard");
+      }, 2000);
     } catch (error: any) {
       const errorMessage = error.message || "2FA verification failed";
       setErrors([errorMessage]);

@@ -10,3 +10,4 @@
 - [unified auth identity](dual-user-store-identity.md) — auth identity now lives entirely in Postgres; ctx.user IS the pgUsers row and ctx.user.id === pgUsers.id; MySQL layer deleted.
 - [manual drizzle migration](manual-drizzle-migration.md) — how to hand-author a tracked drizzle/pg migration (SQL + snapshot + journal) for changes generate won't produce.
 - [owner admin bootstrap](owner-admin-bootstrap.md) — first prod admin created via a secret-token-gated email+password bootstrap (OAuth was blocked); remove OWNER_BOOTSTRAP_TOKEN after use.
+- [post-login full-reload](post-login-stale-auth-me.md) — after password login use window.location.assign, not client-side navigate, or stale auth.me bounces users into the broken OAuth flow.
