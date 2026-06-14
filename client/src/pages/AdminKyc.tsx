@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Loader2, CheckCircle, XCircle, ArrowLeft, ShieldCheck, Eye } from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
+import AdminNav from "@/components/AdminNav";
 
 export default function AdminKyc() {
   const { user, loading } = useAuth();
@@ -44,29 +45,33 @@ export default function AdminKyc() {
   const submissions = kycQuery.data || [];
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-[#0a0a0f] p-6">
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-0 left-1/3 w-96 h-96 bg-neon-cyan/3 rounded-full blur-3xl" />
-        <div className="absolute bottom-0 right-1/3 w-96 h-96 bg-neon-purple/3 rounded-full blur-3xl" />
+        <div className="absolute top-0 left-1/3 w-96 h-96 bg-neon-cyan/3 rounded-full blur-[120px]" />
+        <div className="absolute bottom-0 right-1/3 w-96 h-96 bg-neon-purple/3 rounded-full blur-[120px]" />
       </div>
 
-      <header className="relative z-10 border-b border-border/30 bg-card/50 backdrop-blur">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+      <div className="relative z-10 max-w-7xl mx-auto space-y-6">
+        <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Button variant="ghost" size="sm" onClick={() => navigate("/dashboard")}>
-              <ArrowLeft className="w-4 h-4 mr-1" /> Back
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigate("/dashboard")}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft className="w-4 h-4 mr-1" /> Back to App
             </Button>
-            <ShieldCheck className="w-5 h-5 text-neon-cyan" />
-            <h1 className="text-lg font-bold text-foreground">KYC Review</h1>
+            <h1 className="text-2xl font-bold gradient-text">KYC Review</h1>
           </div>
           <Badge variant="secondary">
             {submissions.filter(s => s.status === "pending").length} Pending
           </Badge>
         </div>
-      </header>
 
-      <main className="relative z-10 max-w-7xl mx-auto px-6 py-8">
-        <Card className="bg-card/60 backdrop-blur border-border/30">
+        <AdminNav />
+
+        <Card className="bg-card/80 backdrop-blur-xl border-border/50">
           <CardHeader>
             <CardTitle className="text-foreground text-sm">All KYC Submissions</CardTitle>
           </CardHeader>
@@ -163,7 +168,7 @@ export default function AdminKyc() {
             )}
           </CardContent>
         </Card>
-      </main>
+      </div>
 
       {/* View Details Dialog */}
       <Dialog open={!!viewDialog} onOpenChange={() => setViewDialog(null)}>

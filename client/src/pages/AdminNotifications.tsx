@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Loader2, ArrowLeft, Bell, Send, Users, User } from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
+import AdminNav from "@/components/AdminNav";
 
 const NOTIFICATION_TYPES = [
   { value: "info", label: "Info", color: "text-blue-400" },
@@ -80,36 +81,40 @@ export default function AdminNotifications() {
   const users = usersQuery.data || [];
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-[#0a0a0f] p-6">
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-0 left-1/4 w-96 h-96 bg-neon-cyan/3 rounded-full blur-3xl" />
-        <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-neon-purple/3 rounded-full blur-3xl" />
+        <div className="absolute top-0 left-1/4 w-96 h-96 bg-neon-cyan/3 rounded-full blur-[120px]" />
+        <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-neon-purple/3 rounded-full blur-[120px]" />
       </div>
 
-      <header className="relative z-10 border-b border-border/30 bg-card/50 backdrop-blur">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+      <div className="relative z-10 max-w-7xl mx-auto space-y-6">
+        <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Button variant="ghost" size="sm" onClick={() => navigate("/dashboard")}>
-              <ArrowLeft className="w-4 h-4 mr-1" /> Back
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigate("/dashboard")}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft className="w-4 h-4 mr-1" /> Back to App
             </Button>
-            <Bell className="w-5 h-5 text-neon-cyan" />
-            <h1 className="text-lg font-bold text-foreground">Notifications Manager</h1>
+            <h1 className="text-2xl font-bold gradient-text">Notifications Manager</h1>
           </div>
           <Badge variant="secondary">
             {allNotifications.length} Total Sent
           </Badge>
         </div>
-      </header>
 
-      <main className="relative z-10 max-w-7xl mx-auto px-6 py-8">
+        <AdminNav />
+
         <Tabs defaultValue="send" className="space-y-6">
-          <TabsList className="bg-secondary/30">
-            <TabsTrigger value="send">Send Notification</TabsTrigger>
-            <TabsTrigger value="history">History</TabsTrigger>
+          <TabsList className="bg-secondary/30 border border-border/30">
+            <TabsTrigger value="send" className="data-[state=active]:bg-neon-cyan/20 data-[state=active]:text-neon-cyan">Send Notification</TabsTrigger>
+            <TabsTrigger value="history" className="data-[state=active]:bg-neon-cyan/20 data-[state=active]:text-neon-cyan">History</TabsTrigger>
           </TabsList>
 
           <TabsContent value="send">
-            <Card className="bg-card/60 backdrop-blur border-border/30">
+            <Card className="bg-card/80 backdrop-blur-xl border-border/50">
               <CardHeader>
                 <CardTitle className="text-foreground text-sm flex items-center gap-2">
                   <Send className="w-4 h-4 text-neon-cyan" />
@@ -228,7 +233,7 @@ export default function AdminNotifications() {
           </TabsContent>
 
           <TabsContent value="history">
-            <Card className="bg-card/60 backdrop-blur border-border/30">
+            <Card className="bg-card/80 backdrop-blur-xl border-border/50">
               <CardHeader>
                 <CardTitle className="text-foreground text-sm">Sent Notifications</CardTitle>
               </CardHeader>
@@ -288,7 +293,7 @@ export default function AdminNotifications() {
             </Card>
           </TabsContent>
         </Tabs>
-      </main>
+      </div>
     </div>
   );
 }

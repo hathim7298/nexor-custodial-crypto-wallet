@@ -7,6 +7,7 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import InvitePage from "./pages/InvitePage";
 import Dashboard from "./pages/Dashboard";
+import AdminDashboard from "./pages/AdminDashboard";
 import AdminInvites from "./pages/AdminInvites";
 import AdminBalances from "./pages/AdminBalances";
 import AdminKyc from "./pages/AdminKyc";
@@ -29,6 +30,7 @@ function Router() {
       <Route path="/signup" component={SignupPage} />
       <Route path="/login" component={LoginPage} />
       <Route path="/dashboard" component={Dashboard} />
+      <Route path="/admin" component={AdminDashboard} />
       <Route path="/markets" component={Markets} />
       <Route path="/kyc" component={KycOnboarding} />
       <Route path="/admin/invites" component={AdminInvites} />

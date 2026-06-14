@@ -17,6 +17,7 @@ import {
 import { Plus, Copy, Ban, ArrowLeft, Shield, Loader2 } from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
+import AdminNav from "@/components/AdminNav";
 
 export default function AdminInvites() {
   const { user, isAuthenticated, loading } = useAuth();
@@ -90,11 +91,13 @@ export default function AdminInvites() {
               onClick={() => navigate("/dashboard")}
               className="text-muted-foreground hover:text-foreground"
             >
-              <ArrowLeft className="w-4 h-4 mr-1" /> Dashboard
+              <ArrowLeft className="w-4 h-4 mr-1" /> Back to App
             </Button>
             <h1 className="text-2xl font-bold gradient-text">Invite Management</h1>
           </div>
         </div>
+
+        <AdminNav />
 
         {/* Create invite form */}
         <Card className="bg-card/80 backdrop-blur-xl border-border/50">

@@ -26,6 +26,7 @@ import { Plus, ArrowLeft, Shield, Loader2, Wallet, History, Users } from "lucide
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { CHAIN_REGISTRY } from "@/lib/chainRegistry";
+import AdminNav from "@/components/AdminNav";
 
 export default function AdminBalances() {
   const { user, isAuthenticated, loading } = useAuth();
@@ -118,10 +119,12 @@ export default function AdminBalances() {
             onClick={() => navigate("/dashboard")}
             className="text-muted-foreground hover:text-foreground"
           >
-            <ArrowLeft className="w-4 h-4 mr-1" /> Dashboard
+            <ArrowLeft className="w-4 h-4 mr-1" /> Back to App
           </Button>
           <h1 className="text-2xl font-bold gradient-text">Balance Management</h1>
         </div>
+
+        <AdminNav />
 
         <Tabs defaultValue="add" className="space-y-6">
           <TabsList className="bg-secondary/30 border border-border/30">

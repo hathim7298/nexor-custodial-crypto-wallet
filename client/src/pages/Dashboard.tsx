@@ -28,6 +28,7 @@ import {
   Send,
   Fingerprint,
   ArrowLeft,
+  ShieldCheck,
 } from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
@@ -294,18 +295,10 @@ export default function Dashboard() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => navigate("/admin/balances")}
+                  onClick={() => navigate("/admin")}
                   className="text-neon-cyan hover:text-neon-cyan/80 text-xs sm:text-sm"
                 >
-                  <Wallet className="w-4 h-4 mr-1" /> Balances
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => navigate("/admin/kyc")}
-                  className="text-neon-green hover:text-neon-green/80 text-xs sm:text-sm"
-                >
-                  KYC
+                  <ShieldCheck className="w-4 h-4 mr-1" /> Admin
                 </Button>
               </>
             )}
