@@ -20,6 +20,7 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/const", () => ({
   redirectToLogin: vi.fn(),
+  redirectToOAuth: vi.fn(),
 }));
 
 vi.mock("wouter", () => ({

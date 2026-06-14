@@ -7,11 +7,20 @@ description: Why password login must full-reload, not client-side navigate, or u
 
 After `auth.loginWithPassword` succeeds it sets the session cookie and returns
 only `{success:true}` — it does NOT return the user and the client does NOT
-invalidate the `auth.me` query. The dashboard guard redirects any
-unauthenticated view via `redirectToLogin()`, which starts the Manus OAuth flow
-— and that flow is broken in production (redirect_uri domain
+invalidate the `auth.me` query.
+
+**Decision (guard redirect target):** every protected-page auth guard
+(`useAuth`, `Dashboard`, `DashboardLayout`, `Settings`) redirects an
+unauthenticated view via `redirectToLogin()`. In `client/src/const.ts`,
+`redirectToLogin(returnPath?)` does a SYNCHRONOUS client-side redirect to the
+working `/login` password page — it must NEVER start the Manus OAuth flow. The
+old OAuth-initiate behavior lives in a separate `redirectToOAuth(returnPath?)`
+used ONLY by the explicit "continue with your original provider" button in
+`LoginPage`. **Why:** Manus OAuth is broken in production (redirect_uri domain
 `nexorwallet.replit.app` is not allow-listed by the external Manus/Meta
-project), so the user lands on a Meta/Manus error page instead of the app.
+project), so any guard that auto-routes to OAuth dumps users on a Meta/Manus
+error page. Password auth is the only working method, so guards must land on
+`/login`.
 
 **The rule:** after password login (and 2FA), navigate with a FULL page load
 (`window.location.assign("/dashboard")`), never wouter's client-side

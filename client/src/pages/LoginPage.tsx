@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Lock, Mail, Eye, EyeOff, Loader2, CheckCircle, AlertCircle, LogIn } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { redirectToLogin } from "@/const";
+import { redirectToOAuth } from "@/const";
 
 type LoginStep = "credentials" | "2fa" | "success";
 
@@ -79,7 +79,7 @@ export default function LoginPage() {
     setErrors([]);
     setLoading(true);
     try {
-      await redirectToLogin();
+      await redirectToOAuth();
     } catch (error: any) {
       const errorMessage = error.message || "Failed to start sign-in";
       setErrors([errorMessage]);
