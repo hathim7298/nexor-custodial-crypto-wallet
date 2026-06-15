@@ -35,6 +35,7 @@ Production assumptions for scans in this repository:
 - Public surfaces: `/api/trpc`, `/manus-storage/*`, public tRPC auth/setup procedures, invite validation, and any public content routes such as `posts.list`.
 - Authenticated surfaces: balances, trading, notifications, compliance, KYC, push-token registration/deactivation, and wallet-adjacent UI state reachable after login.
 - Admin surfaces: invite management, balance adjustment, KYC review, compliance blocking, notification broadcast, and admin reporting routes.
+- Mobile-native secret exposure checks: Capacitor shell files in `android/app/src/main/java/com/nexor/wallet/MainActivity.java`, `android/app/src/main/AndroidManifest.xml`, and `ios/App/App/AppDelegate.swift` matter whenever the WebView can reveal mnemonic or unlocked wallet material.
 - Usually ignore unless production reachability is shown: tests, docs/guides, `.local/`, `client/public/__manus__/debug-collector.js`, showcase/demo components, and helper modules not imported into production routes.
 - Do not repropose pure trust-claim or availability mismatches unless they create a concrete exploit path such as unauthorized access, theft, privilege escalation, or material data exposure.
 
@@ -59,3 +60,7 @@ Public and authenticated routes rely on database access and external services. T
 ### Elevation of Privilege
 
 The main privilege-escalation risks are forged sessions, broken admin/user separation, invite/password flows that can be abused to attach credentials to another user's identity, and misuse of server-side financial mutation paths. Admin operations must require server-verified admin identity, and no fallback or misconfiguration path should allow a regular user to mint a privileged or arbitrary session. Compliance restrictions must be enforced server-side on every sensitive financial action, not only in the UI.
+
+### Information Disclosure (Mobile Device Layer)
+
+Because this project ships as Capacitor mobile apps and can reveal the wallet mnemonic in-app, the native shells must also protect against device-local disclosure. The application must avoid exposing seed phrases or unlocked wallet views through screenshots, screen recordings, or app-switcher snapshots on iOS and Android whenever sensitive wallet screens are visible.
