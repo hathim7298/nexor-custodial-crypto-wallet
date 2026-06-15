@@ -431,6 +431,34 @@ export async function getPgUserByEmail(
 }
 
 /**
+ * Update the stored sign-in password hash for a user. Callers must verify the
+ * current password (or other authorization) before invoking this.
+ */
+export async function updateUserPassword(
+  userId: number,
+  passwordHash: string
+): Promise<void> {
+  const db = getPgDb();
+  await db
+    .update(pgUsers)
+    .set({ passwordHash })
+    .where(eq(pgUsers.id, userId));
+}
+
+/**
+ * Revoke every session for a user (e.g. after a password change) so any other
+ * logged-in device is forced to re-authenticate. Returns the number deleted.
+ */
+export async function deletePgSessionsForUser(userId: number): Promise<number> {
+  const db = getPgDb();
+  const rows = await db
+    .delete(pgSessions)
+    .where(eq(pgSessions.userId, userId))
+    .returning({ id: pgSessions.id });
+  return rows.length;
+}
+
+/**
  * Looks up a PG credential row by the main-table openId that was stored at
  * account creation.  Used in loginWithPassword to achieve deterministic
  * identity binding without relying on a non-unique email lookup.

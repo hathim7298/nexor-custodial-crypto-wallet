@@ -19,6 +19,8 @@ import {
   getPgUserById,
   ensurePgUser,
   getPgUserByEmail,
+  updateUserPassword,
+  deletePgSessionsForUser,
   setupAccountInPgTransaction,
   createPgSession,
   deletePgSession,
@@ -391,6 +393,63 @@ export const appRouter = router({
           success: true,
           message: "Account created successfully",
         };
+      }),
+
+    // Change the signed-in user's account (login) password. Requires the
+    // current password so a stolen session alone cannot take over the account.
+    changePassword: protectedProcedure
+      .input(z.object({
+        currentPassword: z.string().min(1).max(256),
+        newPassword: z.string().min(12).max(256),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.user.email) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "Not signed in" });
+        }
+        const dbUser = await getPgUserByEmail(ctx.user.email);
+        if (!dbUser) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Account not found" });
+        }
+        // Externally-managed accounts have no local password to change.
+        if (dbUser.passwordHash === "managed_by_app_auth") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This account does not use a sign-in password.",
+          });
+        }
+        const currentOk = await verifyPassword(
+          input.currentPassword,
+          dbUser.passwordHash
+        );
+        if (!currentOk) {
+          throw new TRPCError({
+            code: "UNAUTHORIZED",
+            message: "Current password is incorrect",
+          });
+        }
+        const validation = validatePassword(input.newPassword);
+        if (!validation.valid) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              validation.errors[0] || "Password does not meet requirements",
+          });
+        }
+        const sameAsOld = await verifyPassword(
+          input.newPassword,
+          dbUser.passwordHash
+        );
+        if (sameAsOld) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "New password must be different from your current password",
+          });
+        }
+        await updateUserPassword(dbUser.id, await hashPassword(input.newPassword));
+        // Revoke all sessions (including this one) so every device must
+        // re-authenticate with the new password.
+        await deletePgSessionsForUser(dbUser.id);
+        return { success: true };
       }),
 
 

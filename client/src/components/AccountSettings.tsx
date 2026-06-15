@@ -23,6 +23,13 @@ import {
   Check,
   Fingerprint,
   LogOut,
+  KeyRound,
+  RefreshCw,
+  Eye,
+  EyeOff,
+  Loader2,
+  AlertCircle,
+  CheckCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -31,6 +38,39 @@ import {
   disableBiometric,
   isNativePlatform,
 } from "@/lib/biometrics";
+import { trpc } from "@/lib/trpc";
+
+const PASSWORD_REQUIREMENTS = [
+  { text: "At least 12 characters", regex: /.{12,}/ },
+  { text: "One uppercase letter", regex: /[A-Z]/ },
+  { text: "One lowercase letter", regex: /[a-z]/ },
+  { text: "One number", regex: /[0-9]/ },
+  {
+    text: "One special character",
+    regex: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/,
+  },
+];
+
+function generateStrongPassword(length = 16): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnpqrstuvwxyz";
+  const nums = "23456789";
+  const special = "!@#$%^&*()_-+=";
+  const all = upper + lower + nums + special;
+  const rand = (max: number) => {
+    const a = new Uint32Array(1);
+    crypto.getRandomValues(a);
+    return Math.floor((a[0] / (0xffffffff + 1)) * max);
+  };
+  const pick = (set: string) => set[rand(set.length)];
+  const chars = [pick(upper), pick(lower), pick(nums), pick(special)];
+  while (chars.length < length) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = rand(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
 
 export default function AccountSettings() {
   const { user, logout } = useAuth();
@@ -38,6 +78,15 @@ export default function AccountSettings() {
   const [pushNotificationsEnabled, setPushNotificationsEnabled] = useState(true);
   const [showBiometricDialog, setShowBiometricDialog] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const changePasswordMutation = trpc.auth.changePassword.useMutation();
+  const [showPwDialog, setShowPwDialog] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [pwLoading, setPwLoading] = useState(false);
 
   useEffect(() => {
     if (isNativePlatform()) {
@@ -79,6 +128,47 @@ export default function AccountSettings() {
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleGeneratePassword = () => {
+    const pw = generateStrongPassword();
+    setNewPassword(pw);
+    setConfirmNewPassword(pw);
+    setShowNew(true);
+  };
+
+  const resetPasswordForm = () => {
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setShowCurrent(false);
+    setShowNew(false);
+  };
+
+  const handleChangePassword = async () => {
+    if (newPassword !== confirmNewPassword) {
+      toast.error("New passwords do not match");
+      return;
+    }
+    if (PASSWORD_REQUIREMENTS.some((r) => !r.regex.test(newPassword))) {
+      toast.error("New password does not meet all requirements");
+      return;
+    }
+    setPwLoading(true);
+    try {
+      await changePasswordMutation.mutateAsync({ currentPassword, newPassword });
+      toast.success("Password changed. Please sign in again.");
+      setShowPwDialog(false);
+      resetPasswordForm();
+      setTimeout(() => {
+        logout();
+        window.location.assign("/login");
+      }, 1200);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to change password");
+    } finally {
+      setPwLoading(false);
+    }
   };
 
   return (
@@ -187,6 +277,28 @@ export default function AccountSettings() {
             </div>
           </div>
 
+          <div className="p-4 bg-secondary/20 rounded-lg border border-border/20">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <KeyRound className="w-5 h-5 text-neon-purple" />
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Sign-in Password</p>
+                  <p className="text-xs text-muted-foreground">
+                    Change the password you use to log in to your account
+                  </p>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowPwDialog(true)}
+                className="px-4"
+              >
+                Change
+              </Button>
+            </div>
+          </div>
+
           {isNativePlatform() && (
             <div className="p-4 bg-secondary/20 rounded-lg border border-border/20">
               <div className="flex items-center justify-between">
@@ -273,6 +385,164 @@ export default function AccountSettings() {
           </Button>
         </CardContent>
       </Card>
+
+      {/* Change Password Dialog */}
+      <Dialog
+        open={showPwDialog}
+        onOpenChange={(open) => {
+          setShowPwDialog(open);
+          if (!open) resetPasswordForm();
+        }}
+      >
+        <DialogContent className="bg-card border-border/50">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <KeyRound className="w-5 h-5 text-neon-purple" />
+              Change Sign-in Password
+            </DialogTitle>
+            <DialogDescription>
+              Update the password you use to log in. You can generate a strong one
+              automatically.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                Current Password
+              </label>
+              <div className="relative">
+                <Input
+                  type={showCurrent ? "text" : "password"}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="bg-secondary/30 border-border/50 pr-10"
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrent(!showCurrent)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showCurrent ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                  New Password
+                </label>
+                <button
+                  type="button"
+                  onClick={handleGeneratePassword}
+                  className="text-xs text-neon-cyan hover:underline flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" /> Generate
+                </button>
+              </div>
+              <div className="relative">
+                <Input
+                  type={showNew ? "text" : "password"}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="bg-secondary/30 border-border/50 pr-10 font-mono"
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNew(!showNew)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showNew ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                Confirm New Password
+              </label>
+              <Input
+                type={showNew ? "text" : "password"}
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                className="bg-secondary/30 border-border/50 font-mono"
+                autoComplete="new-password"
+              />
+            </div>
+
+            {newPassword && (
+              <div className="space-y-1 p-3 rounded-lg bg-muted/40 border border-border/40">
+                {PASSWORD_REQUIREMENTS.map((req, i) => (
+                  <div key={i} className="flex items-center gap-2 text-xs">
+                    {req.regex.test(newPassword) ? (
+                      <CheckCircle className="w-3 h-3 text-neon-green" />
+                    ) : (
+                      <AlertCircle className="w-3 h-3 text-muted-foreground" />
+                    )}
+                    <span
+                      className={
+                        req.regex.test(newPassword)
+                          ? "text-neon-green"
+                          : "text-muted-foreground"
+                      }
+                    >
+                      {req.text}
+                    </span>
+                  </div>
+                ))}
+                {confirmNewPassword && (
+                  <div className="flex items-center gap-2 text-xs pt-1">
+                    {newPassword === confirmNewPassword ? (
+                      <CheckCircle className="w-3 h-3 text-neon-green" />
+                    ) : (
+                      <AlertCircle className="w-3 h-3 text-destructive" />
+                    )}
+                    <span
+                      className={
+                        newPassword === confirmNewPassword
+                          ? "text-neon-green"
+                          : "text-destructive"
+                      }
+                    >
+                      Passwords match
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <Button
+              onClick={handleChangePassword}
+              disabled={
+                pwLoading ||
+                !currentPassword ||
+                !newPassword ||
+                !confirmNewPassword
+              }
+              className="w-full bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90"
+            >
+              {pwLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Updating...
+                </>
+              ) : (
+                "Update Password"
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

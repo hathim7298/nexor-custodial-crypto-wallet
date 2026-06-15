@@ -12,3 +12,4 @@
 - [OAuth removed](oauth-removed.md) — Manus OAuth deleted; email/password is the only login; session JWTs bind to hardcoded APP_ID in shared/const.ts (don't reintroduce OAuth).
 - [typecheck pre-existing failure](typecheck-preexisting-error.md) — npm run check (tsc) is NOT clean on baseline; LoginPage requires2FA error predates most tasks, don't attribute to your change or fix out of scope.
 - [wallet-address-display-reset](wallet-address-display-reset.md) — Dashboard UI revealing wallet-derived receiving addresses must compute from live `addresses` and reset its reveal flag on every wallet transition, or it leaks stale (wrong-wallet) addresses.
+- [tRPC ctx has no session token](ctx-no-session-token.md) — ctx is {req,res,user} only; current PG session token lives in the cookie JWT, not ctx; session-scoped mutations (e.g. password change) revoke ALL sessions.

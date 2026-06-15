@@ -77,3 +77,4 @@ externalPort = 6800
 [userenv.development]
 
 [userenv.production]
+OWNER_EMAIL = "grehim.consulting@gmail.com"
