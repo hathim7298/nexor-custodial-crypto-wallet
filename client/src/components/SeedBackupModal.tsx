@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Eye, EyeOff, Copy, AlertTriangle } from "lucide-react";
@@ -12,6 +12,18 @@ interface SeedBackupModalProps {
 export default function SeedBackupModal({ mnemonic, onClose }: SeedBackupModalProps) {
   const [revealed, setRevealed] = useState(false);
   const words = mnemonic.split(" ");
+
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (document.hidden) {
+        setRevealed(false);
+      }
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
 
   function copyMnemonic() {
     navigator.clipboard.writeText(mnemonic);

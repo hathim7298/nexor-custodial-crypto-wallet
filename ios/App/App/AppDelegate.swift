@@ -5,6 +5,7 @@ import Capacitor
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
+    private var privacyOverlay: UIView?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Override point for customization after application launch.
@@ -12,21 +13,29 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationWillResignActive(_ application: UIApplication) {
-        // Sent when the application is about to move from active to inactive state. This can occur for certain types of temporary interruptions (such as an incoming phone call or SMS message) or when the user quits the application and it begins the transition to the background state.
-        // Use this method to pause ongoing tasks, disable timers, and invalidate graphics rendering callbacks. Games should use this method to pause the game.
+        // Cover the UI before the OS captures a snapshot for the app switcher,
+        // preventing wallet secrets from appearing in recent-app thumbnails.
+        guard let window = window else { return }
+        let overlay = UIView(frame: window.bounds)
+        overlay.backgroundColor = UIColor.black
+        overlay.tag = 0xDEAD
+        window.addSubview(overlay)
+        privacyOverlay = overlay
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
-        // Use this method to release shared resources, save user data, invalidate timers, and store enough application state information to restore your application to its current state in case it is terminated later.
-        // If your application supports background execution, this method is called instead of applicationWillTerminate: when the user quits.
+        // Nothing additional needed — overlay is already in place from
+        // applicationWillResignActive.
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
-        // Called as part of the transition from the background to the active state; here you can undo many of the changes made on entering the background.
+        // Nothing additional needed — overlay is removed once active.
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
+        // Remove the privacy overlay now that the OS snapshot window has passed.
+        privacyOverlay?.removeFromSuperview()
+        privacyOverlay = nil
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
