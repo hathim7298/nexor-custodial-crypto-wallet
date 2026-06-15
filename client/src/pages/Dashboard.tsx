@@ -61,6 +61,8 @@ import TradingPanel from "@/components/TradingPanel";
 import TransactionHistory from "@/components/TransactionHistory";
 import AccountSettings from "@/components/AccountSettings";
 import WalletCreationModal from "@/components/WalletCreationModal";
+import MarketsPanel from "@/components/MarketsPanel";
+import AddressBookManager from "@/components/AddressBookManager";
 
 type WalletState = "locked" | "unlocked" | "none";
 
@@ -474,7 +476,7 @@ export default function Dashboard() {
           <div className="space-y-8">
             {/* Dashboard Tabs */}
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-              <TabsList className="grid w-full grid-cols-5 bg-secondary/20 border border-border/30 p-1">
+              <TabsList className="grid w-full grid-cols-3 sm:grid-cols-6 bg-secondary/20 border border-border/30 p-1">
                 <TabsTrigger value="activate" className="text-xs sm:text-sm">
                   Activate
                 </TabsTrigger>
@@ -483,6 +485,9 @@ export default function Dashboard() {
                 </TabsTrigger>
                 <TabsTrigger value="trading" className="text-xs sm:text-sm">
                   Trading
+                </TabsTrigger>
+                <TabsTrigger value="markets" className="text-xs sm:text-sm">
+                  Markets
                 </TabsTrigger>
                 <TabsTrigger value="history" className="text-xs sm:text-sm">
                   History
@@ -601,6 +606,11 @@ export default function Dashboard() {
                 <TradingPanel />
               </TabsContent>
 
+              {/* Markets Tab */}
+              <TabsContent value="markets" className="space-y-6">
+                <MarketsPanel />
+              </TabsContent>
+
               {/* History Tab */}
               <TabsContent value="history" className="space-y-6">
                 <TransactionHistory />
@@ -688,6 +698,8 @@ export default function Dashboard() {
                     </Card>
                   ))}
                 </div>
+
+                <AddressBookManager />
               </TabsContent>
             </Tabs>
           </div>

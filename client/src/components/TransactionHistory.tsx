@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -18,33 +19,116 @@ import {
   Download,
   Filter,
 } from "lucide-react";
-import { useState } from "react";
+import { toast } from "sonner";
+import { buildPriceMap, usdValue } from "@/lib/valuation";
+
+// Escape a single CSV field per RFC 4180: wrap in quotes when it contains a
+// comma, quote, or newline, and double any embedded quotes. We also neutralize
+// spreadsheet formula injection: a field starting with =, +, -, @, tab, or CR
+// is executed as a formula by Excel/Sheets, so we prefix it with a single
+// quote to force literal text.
+function csvEscape(value: unknown): string {
+  let s = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
 
 export default function TransactionHistory() {
   const [filterType, setFilterType] = useState<"all" | "credit" | "debit">("all");
   const [searchSymbol, setSearchSymbol] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   const transactionsQuery = trpc.balance.myTransactions.useQuery();
   const transactions = transactionsQuery.data || [];
 
+  // Live prices let us total credits/debits in honest USD. Transaction amounts
+  // are native token quantities, so they cannot be summed across symbols
+  // without conversion.
+  const marketsQuery = trpc.market.topCoins.useQuery(undefined, {
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+  const priceMap = useMemo(
+    () => buildPriceMap(marketsQuery.data || []),
+    [marketsQuery.data]
+  );
+  const pricesReady = priceMap.size > 0;
+
   const filteredTransactions = useMemo(() => {
+    const fromTs = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
+    const toTs = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
     return transactions
       .filter((t: any) => filterType === "all" || t.type === filterType)
-      .filter((t: any) =>
-        searchSymbol === "" || t.symbol.toLowerCase().includes(searchSymbol.toLowerCase())
+      .filter(
+        (t: any) =>
+          searchSymbol === "" ||
+          t.symbol.toLowerCase().includes(searchSymbol.toLowerCase())
       )
-      .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [transactions, filterType, searchSymbol]);
+      .filter((t: any) => {
+        if (fromTs === null && toTs === null) return true;
+        const ts = new Date(t.createdAt).getTime();
+        if (fromTs !== null && ts < fromTs) return false;
+        if (toTs !== null && ts > toTs) return false;
+        return true;
+      })
+      .sort(
+        (a: any, b: any) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+  }, [transactions, filterType, searchSymbol, fromDate, toDate]);
 
   const stats = useMemo(() => {
-    const credits = transactions
-      .filter((t: any) => t.type === "credit")
-      .reduce((sum: number, t: any) => sum + parseFloat(t.amount), 0);
-    const debits = transactions
-      .filter((t: any) => t.type === "debit")
-      .reduce((sum: number, t: any) => sum + parseFloat(t.amount), 0);
-    return { credits, debits };
-  }, [transactions]);
+    let credits = 0;
+    let debits = 0;
+    const unpriced = new Set<string>();
+    for (const t of transactions as any[]) {
+      const qty = parseFloat(t.amount) || 0;
+      const value = usdValue(t.symbol, qty, priceMap);
+      if (value === undefined) {
+        unpriced.add(t.symbol);
+        continue;
+      }
+      if (t.type === "credit") credits += value;
+      else debits += value;
+    }
+    return { credits, debits, unpricedCount: unpriced.size };
+  }, [transactions, priceMap]);
+
+  function handleExport() {
+    if (!filteredTransactions.length) {
+      toast.error("No transactions to export");
+      return;
+    }
+    const header = ["Type", "Symbol", "Amount", "Note", "Date"];
+    const rows = filteredTransactions.map((tx: any) =>
+      [
+        tx.type,
+        tx.symbol,
+        tx.amount,
+        tx.note || "",
+        new Date(tx.createdAt).toISOString(),
+      ]
+        .map(csvEscape)
+        .join(",")
+    );
+    const csv = [header.join(","), ...rows].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `nexor-transactions-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${filteredTransactions.length} transaction(s)`);
+  }
 
   if (transactionsQuery.isLoading) {
     return (
@@ -68,7 +152,11 @@ export default function TransactionHistory() {
                   Total Credits
                 </p>
                 <p className="text-2xl font-bold text-neon-green">
-                  ${stats.credits.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                  {pricesReady
+                    ? `$${stats.credits.toLocaleString(undefined, {
+                        maximumFractionDigits: 2,
+                      })}`
+                    : "—"}
                 </p>
               </div>
               <ArrowDownLeft className="w-8 h-8 text-neon-green/30" />
@@ -84,7 +172,11 @@ export default function TransactionHistory() {
                   Total Debits
                 </p>
                 <p className="text-2xl font-bold text-red-400">
-                  ${stats.debits.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                  {pricesReady
+                    ? `$${stats.debits.toLocaleString(undefined, {
+                        maximumFractionDigits: 2,
+                      })}`
+                    : "—"}
                 </p>
               </div>
               <ArrowUpRight className="w-8 h-8 text-red-500/30" />
@@ -92,6 +184,18 @@ export default function TransactionHistory() {
           </CardContent>
         </Card>
       </div>
+
+      <p className="text-[11px] text-muted-foreground -mt-2">
+        {pricesReady
+          ? `Totals are valued at live market prices${
+              stats.unpricedCount > 0
+                ? ` and exclude ${stats.unpricedCount} asset${
+                    stats.unpricedCount > 1 ? "s" : ""
+                  } with no live price`
+                : ""
+            }.`
+          : "Live prices unavailable — credit/debit totals can't be shown in USD right now."}
+      </p>
 
       {/* Transactions Table */}
       <Card className="bg-card/60 backdrop-blur border-border/30 overflow-hidden">
@@ -105,30 +209,76 @@ export default function TransactionHistory() {
               variant="outline"
               size="sm"
               className="text-xs"
+              onClick={handleExport}
+              disabled={!filteredTransactions.length}
             >
-              <Download className="w-3.5 h-3.5 mr-1" /> Export
+              <Download className="w-3.5 h-3.5 mr-1" /> Export CSV
             </Button>
           </div>
 
           {/* Filters */}
-          <div className="flex gap-3 flex-wrap">
-            <Select value={filterType} onValueChange={(val: any) => setFilterType(val)}>
-              <SelectTrigger className="w-40 h-9 bg-secondary/30 border-border/50 text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-card border-border/50">
-                <SelectItem value="all">All Transactions</SelectItem>
-                <SelectItem value="credit">Credits Only</SelectItem>
-                <SelectItem value="debit">Debits Only</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="flex gap-3 flex-wrap items-end">
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">Type</Label>
+              <Select value={filterType} onValueChange={(val: any) => setFilterType(val)}>
+                <SelectTrigger className="w-40 h-9 bg-secondary/30 border-border/50 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-card border-border/50">
+                  <SelectItem value="all">All Transactions</SelectItem>
+                  <SelectItem value="credit">Credits Only</SelectItem>
+                  <SelectItem value="debit">Debits Only</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-            <Input
-              placeholder="Search by symbol..."
-              value={searchSymbol}
-              onChange={(e) => setSearchSymbol(e.target.value)}
-              className="flex-1 min-w-48 h-9 bg-secondary/30 border-border/50 text-sm"
-            />
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">From</Label>
+              <Input
+                type="date"
+                value={fromDate}
+                max={toDate || undefined}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="w-40 h-9 bg-secondary/30 border-border/50 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">To</Label>
+              <Input
+                type="date"
+                value={toDate}
+                min={fromDate || undefined}
+                onChange={(e) => setToDate(e.target.value)}
+                className="w-40 h-9 bg-secondary/30 border-border/50 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1 flex-1 min-w-48">
+              <Label className="text-[11px] text-muted-foreground">Symbol</Label>
+              <Input
+                placeholder="Search by symbol..."
+                value={searchSymbol}
+                onChange={(e) => setSearchSymbol(e.target.value)}
+                className="w-full h-9 bg-secondary/30 border-border/50 text-sm"
+              />
+            </div>
+
+            {(fromDate || toDate || searchSymbol || filterType !== "all") && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-9 text-xs text-muted-foreground"
+                onClick={() => {
+                  setFilterType("all");
+                  setSearchSymbol("");
+                  setFromDate("");
+                  setToDate("");
+                }}
+              >
+                Clear
+              </Button>
+            )}
           </div>
         </CardHeader>
 

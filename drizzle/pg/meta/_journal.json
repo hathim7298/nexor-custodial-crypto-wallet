@@ -43,6 +43,13 @@
       "when": 1781339172189,
       "tag": "0005_shocking_tombstone",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1781523792877,
+      "tag": "0006_shallow_medusa",
+      "breakpoints": true
     }
   ]
 }

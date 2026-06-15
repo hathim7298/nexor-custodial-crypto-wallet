@@ -251,6 +251,73 @@ export const pgDeviceTokens = pgTable(
   (t) => [index("idx_device_tokens_user_id").on(t.userId)]
 );
 
+// Address book — user-saved recipient addresses for sending.
+export const pgAddressBook = pgTable(
+  "address_book",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    label: varchar("label", { length: 64 }).notNull(),
+    chainId: varchar("chain_id", { length: 32 }).notNull(),
+    address: varchar("address", { length: 128 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_address_book_user_chain_addr").on(
+      t.userId,
+      t.chainId,
+      t.address
+    ),
+    index("idx_address_book_user").on(t.userId),
+  ]
+);
+
+// Watchlist — coins a user tracks on the dashboard.
+export const pgWatchlist = pgTable(
+  "watchlist",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    coinId: varchar("coin_id", { length: 64 }).notNull(),
+    symbol: varchar("symbol", { length: 16 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_watchlist_user_coin").on(t.userId, t.coinId),
+    index("idx_watchlist_user").on(t.userId),
+  ]
+);
+
+// Price alerts — user-defined price thresholds. Evaluated client-side while the
+// dashboard is open (best-effort; not a background/push guarantee).
+export const pgPriceAlerts = pgTable(
+  "price_alerts",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    coinId: varchar("coin_id", { length: 64 }).notNull(),
+    symbol: varchar("symbol", { length: 16 }).notNull(),
+    targetPrice: varchar("target_price", { length: 64 }).notNull(),
+    direction: varchar("direction", { length: 8 }).notNull(),
+    active: boolean("active").notNull().default(true),
+    triggeredAt: timestamp("triggered_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("idx_price_alerts_user").on(t.userId)]
+);
+
 export type PgUser = typeof pgUsers.$inferSelect;
 export type InsertPgUser = typeof pgUsers.$inferInsert;
 export type PgKycSubmission = typeof pgKycSubmissions.$inferSelect;
@@ -269,6 +336,12 @@ export type InsertPgNotificationRead =
   typeof pgNotificationReads.$inferInsert;
 export type PgDeviceToken = typeof pgDeviceTokens.$inferSelect;
 export type InsertPgDeviceToken = typeof pgDeviceTokens.$inferInsert;
+export type PgAddressBook = typeof pgAddressBook.$inferSelect;
+export type InsertPgAddressBook = typeof pgAddressBook.$inferInsert;
+export type PgWatchlist = typeof pgWatchlist.$inferSelect;
+export type InsertPgWatchlist = typeof pgWatchlist.$inferInsert;
+export type PgPriceAlert = typeof pgPriceAlerts.$inferSelect;
+export type InsertPgPriceAlert = typeof pgPriceAlerts.$inferInsert;
 export type PgSession = typeof pgSessions.$inferSelect;
 export type InsertPgSession = typeof pgSessions.$inferInsert;
 export type PgPost = typeof pgPosts.$inferSelect;
@@ -1041,6 +1114,121 @@ export async function getBalanceTransactions(
     .from(pgBalanceTransactions)
     .where(eq(pgBalanceTransactions.userId, userId))
     .orderBy(desc(pgBalanceTransactions.createdAt));
+}
+
+// ── Address book (saved send recipients) ─────────────────────────────────────
+export async function getAddressBook(userId: number): Promise<PgAddressBook[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgAddressBook)
+    .where(eq(pgAddressBook.userId, userId))
+    .orderBy(desc(pgAddressBook.createdAt));
+}
+
+export async function addAddressBookEntry(opts: {
+  userId: number;
+  label: string;
+  chainId: string;
+  address: string;
+}): Promise<PgAddressBook> {
+  const db = getPgDb();
+  const [row] = await db
+    .insert(pgAddressBook)
+    .values(opts)
+    .onConflictDoUpdate({
+      target: [pgAddressBook.userId, pgAddressBook.chainId, pgAddressBook.address],
+      set: { label: opts.label },
+    })
+    .returning();
+  return row;
+}
+
+export async function deleteAddressBookEntry(
+  id: number,
+  userId: number
+): Promise<void> {
+  const db = getPgDb();
+  await db
+    .delete(pgAddressBook)
+    .where(and(eq(pgAddressBook.id, id), eq(pgAddressBook.userId, userId)));
+}
+
+// ── Watchlist ────────────────────────────────────────────────────────────────
+export async function getWatchlist(userId: number): Promise<PgWatchlist[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgWatchlist)
+    .where(eq(pgWatchlist.userId, userId))
+    .orderBy(desc(pgWatchlist.createdAt));
+}
+
+export async function addWatchlistItem(opts: {
+  userId: number;
+  coinId: string;
+  symbol: string;
+}): Promise<PgWatchlist | undefined> {
+  const db = getPgDb();
+  const [row] = await db
+    .insert(pgWatchlist)
+    .values(opts)
+    .onConflictDoNothing({ target: [pgWatchlist.userId, pgWatchlist.coinId] })
+    .returning();
+  return row;
+}
+
+export async function removeWatchlistItem(
+  coinId: string,
+  userId: number
+): Promise<void> {
+  const db = getPgDb();
+  await db
+    .delete(pgWatchlist)
+    .where(and(eq(pgWatchlist.userId, userId), eq(pgWatchlist.coinId, coinId)));
+}
+
+// ── Price alerts ─────────────────────────────────────────────────────────────
+export async function getPriceAlerts(userId: number): Promise<PgPriceAlert[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgPriceAlerts)
+    .where(eq(pgPriceAlerts.userId, userId))
+    .orderBy(desc(pgPriceAlerts.createdAt));
+}
+
+export async function createPriceAlert(opts: {
+  userId: number;
+  coinId: string;
+  symbol: string;
+  targetPrice: string;
+  direction: string;
+}): Promise<PgPriceAlert> {
+  const db = getPgDb();
+  const [row] = await db.insert(pgPriceAlerts).values(opts).returning();
+  return row;
+}
+
+export async function deletePriceAlert(
+  id: number,
+  userId: number
+): Promise<void> {
+  const db = getPgDb();
+  await db
+    .delete(pgPriceAlerts)
+    .where(and(eq(pgPriceAlerts.id, id), eq(pgPriceAlerts.userId, userId)));
+}
+
+export async function markPriceAlertTriggered(
+  id: number,
+  userId: number
+): Promise<void> {
+  const db = getPgDb();
+  await db
+    .update(pgPriceAlerts)
+    .set({ active: false, triggeredAt: new Date() })
+    .where(and(eq(pgPriceAlerts.id, id), eq(pgPriceAlerts.userId, userId)));
 }
 
 export async function getAllBalancesWithUsers() {

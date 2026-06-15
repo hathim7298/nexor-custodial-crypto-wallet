@@ -65,6 +65,16 @@ import {
   clearLoginRateLimits,
   hasAnyAdminUser,
   insertOwnerAdminAccount,
+  getAddressBook,
+  addAddressBookEntry,
+  deleteAddressBookEntry,
+  getWatchlist,
+  addWatchlistItem,
+  removeWatchlistItem,
+  getPriceAlerts,
+  createPriceAlert,
+  deletePriceAlert,
+  markPriceAlertTriggered,
 } from "./pgDb";
 import { sdk } from "./_core/sdk";
 import { parse as parseCookies } from "cookie";
@@ -155,6 +165,12 @@ async function resolvePgUserId(ctx: { user: NonNullable<TrpcContext["user"]> }):
   const pgUser = await ensurePgUser({ email: ctx.user.email, name: ctx.user.name });
   return pgUser.id;
 }
+
+// Server-side allowlist of chain ids accepted for address-book entries. Mirrors
+// the client CHAIN_REGISTRY ids without importing client code into the server.
+const VALID_CHAIN_IDS = [
+  "btc", "eth", "bnb", "matic", "avax", "arb", "op", "base", "sol", "atom", "ltc", "trx",
+] as const;
 
 export const appRouter = router({
   system: systemRouter,
@@ -983,6 +999,101 @@ export const appRouter = router({
           console.error("[Market] Failed to fetch history:", e.message);
           return { prices: [], market_caps: [], total_volumes: [] };
         }
+      }),
+  }),
+
+  // Saved send recipients (address book)
+  addressBook: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return getAddressBook(await resolvePgUserId(ctx));
+    }),
+
+    add: protectedProcedure
+      .input(z.object({
+        label: z.string().trim().min(1).max(64),
+        chainId: z.enum(VALID_CHAIN_IDS),
+        address: z.string().trim().min(10).max(128),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        return addAddressBookEntry({
+          userId: await resolvePgUserId(ctx),
+          label: input.label,
+          chainId: input.chainId,
+          address: input.address,
+        });
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        await deleteAddressBookEntry(input.id, await resolvePgUserId(ctx));
+        return { success: true };
+      }),
+  }),
+
+  // Coin watchlist
+  watchlist: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return getWatchlist(await resolvePgUserId(ctx));
+    }),
+
+    add: protectedProcedure
+      .input(z.object({
+        coinId: z.string().trim().min(1).max(64),
+        symbol: z.string().trim().min(1).max(16),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        const row = await addWatchlistItem({
+          userId: await resolvePgUserId(ctx),
+          coinId: input.coinId,
+          symbol: input.symbol,
+        });
+        return row ?? { duplicate: true as const };
+      }),
+
+    remove: protectedProcedure
+      .input(z.object({ coinId: z.string().trim().min(1).max(64) }))
+      .mutation(async ({ input, ctx }) => {
+        await removeWatchlistItem(input.coinId, await resolvePgUserId(ctx));
+        return { success: true };
+      }),
+  }),
+
+  // Price alerts (best-effort, evaluated client-side while dashboard is open)
+  alerts: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return getPriceAlerts(await resolvePgUserId(ctx));
+    }),
+
+    create: protectedProcedure
+      .input(z.object({
+        coinId: z.string().trim().min(1).max(64),
+        symbol: z.string().trim().min(1).max(16),
+        targetPrice: z.number().positive().finite(),
+        direction: z.enum(["above", "below"]),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        return createPriceAlert({
+          userId: await resolvePgUserId(ctx),
+          coinId: input.coinId,
+          symbol: input.symbol,
+          targetPrice: input.targetPrice.toString(),
+          direction: input.direction,
+        });
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        await deletePriceAlert(input.id, await resolvePgUserId(ctx));
+        return { success: true };
+      }),
+
+    markTriggered: protectedProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        await markPriceAlertTriggered(input.id, await resolvePgUserId(ctx));
+        return { success: true };
       }),
   }),
 
