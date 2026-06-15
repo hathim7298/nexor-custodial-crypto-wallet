@@ -250,24 +250,6 @@ export const appRouter = router({
         return { success: true };
       }),
 
-    verify2FA: publicProcedure
-      .input(z.object({
-        email: z.string().email(),
-        code: z.string().length(6),
-      }))
-      .mutation(async ({ input }) => {
-        if (!/^\d{6}$/.test(input.code)) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Invalid 2FA code format",
-          });
-        }
-        return {
-          success: true,
-          message: "2FA verified successfully",
-        };
-      }),
-
     setupAccount: publicProcedure
       .input(z.object({
         inviteCode: z.string().min(1),

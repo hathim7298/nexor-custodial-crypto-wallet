@@ -37,28 +37,6 @@ describe("LoginPage", () => {
     });
   });
 
-  describe("2FA code validation", () => {
-    it("should only accept 6-digit codes", () => {
-      const code1 = "12345";
-      const code2 = "1234567";
-      const code3 = "123456";
-      
-      expect(/^\d{6}$/.test(code1)).toBe(false);
-      expect(/^\d{6}$/.test(code2)).toBe(false);
-      expect(/^\d{6}$/.test(code3)).toBe(true);
-    });
-
-    it("should reject non-numeric codes", () => {
-      const code = "12345a";
-      expect(/^\d{6}$/.test(code)).toBe(false);
-    });
-
-    it("should reject codes with special characters", () => {
-      const code = "12345!";
-      expect(/^\d{6}$/.test(code)).toBe(false);
-    });
-  });
-
   describe("Email validation", () => {
     it("should validate email format", () => {
       const validEmails = [

@@ -1,7 +1,5 @@
 import crypto from 'crypto';
 import { promisify } from 'util';
-import speakeasy from 'speakeasy';
-import QRCode from 'qrcode';
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -58,54 +56,4 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   const [salt, key] = hash.split(':');
   const derivedKey = (await scrypt(password, salt, 64)) as Buffer;
   return derivedKey.toString('hex') === key;
-}
-
-/**
- * Generate TOTP secret for 2FA with QR code
- */
-export async function generateTOTPSecret(email: string): Promise<{ secret: string; qrCode: string }> {
-  const secret = crypto.randomBytes(32).toString('base64');
-  const otpauthURI = generateOTPAuthURI(email, secret);
-  const qrCode = await QRCode.toDataURL(otpauthURI);
-  return { secret, qrCode };
-}
-
-/**
- * Generate backup codes for 2FA recovery
- */
-export function generateBackupCodes(count: number = 10): string[] {
-  const codes: string[] = [];
-  for (let i = 0; i < count; i++) {
-    codes.push(crypto.randomBytes(4).toString('hex').toUpperCase());
-  }
-  return codes;
-}
-
-/**
- * Verify TOTP code using speakeasy library
- */
-export function verifyTOTPCode(code: string, secret: string): boolean {
-  try {
-    const verified = speakeasy.totp.verify({
-      secret: secret,
-      encoding: 'base64',
-      token: code,
-      window: 2,
-    });
-    return !!verified;
-  } catch (error) {
-    return false;
-  }
-}
-
-/**
- * Generate otpauth URI for QR code
- */
-export function generateOTPAuthURI(email: string, secret: string, issuer: string = 'Nexor Wallet'): string {
-  return speakeasy.otpauthURL({
-    secret: secret,
-    label: email,
-    issuer: issuer,
-    encoding: 'base64',
-  });
 }

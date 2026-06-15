@@ -7,7 +7,7 @@ import { Lock, Mail, Eye, EyeOff, Loader2, CheckCircle, AlertCircle } from "luci
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 
-type LoginStep = "credentials" | "2fa" | "success";
+type LoginStep = "credentials" | "success";
 
 export default function LoginPage() {
   const [, navigate] = useLocation();
@@ -15,7 +15,6 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [twoFACode, setTwoFACode] = useState("");
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -30,7 +29,6 @@ export default function LoginPage() {
   }, []);
 
   const loginMutation = trpc.auth.loginWithPassword.useMutation();
-  const verify2FAMutation = trpc.auth.verify2FA.useMutation();
 
   const passwordRequirements = [
     { text: "At least 12 characters", regex: /.{12,}/ },
@@ -48,44 +46,17 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const result = await loginMutation.mutateAsync({ email, password });
-      if (result.requires2FA) {
-        setStep("2fa");
-        toast.success("Check your authenticator app for the 6-digit code");
-      } else {
-        setStep("success");
-        // Use a full-page load (not client-side navigation) so the auth.me
-        // query re-runs fresh with the newly-set session cookie. A client-side
-        // navigate would keep the stale "unauthenticated" auth.me result and the
-        // dashboard guard would bounce the user back to the login page.
-        setTimeout(() => {
-          window.location.assign("/dashboard");
-        }, 2000);
-      }
-    } catch (error: any) {
-      const errorMessage = error.message || "Login failed";
-      setErrors([errorMessage]);
-      toast.error(errorMessage);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handle2FA(e: React.FormEvent) {
-    e.preventDefault();
-    setErrors([]);
-    setLoading(true);
-
-    try {
-      await verify2FAMutation.mutateAsync({ email, code: twoFACode });
+      await loginMutation.mutateAsync({ email, password });
       setStep("success");
-      // Full-page load so auth.me re-runs with the new session cookie (see note
-      // in handleLogin); a client-side navigate keeps the stale auth state.
+      // Use a full-page load (not client-side navigation) so the auth.me
+      // query re-runs fresh with the newly-set session cookie. A client-side
+      // navigate would keep the stale "unauthenticated" auth.me result and the
+      // dashboard guard would bounce the user back to the login page.
       setTimeout(() => {
         window.location.assign("/dashboard");
       }, 2000);
     } catch (error: any) {
-      const errorMessage = error.message || "2FA verification failed";
+      const errorMessage = error.message || "Login failed";
       setErrors([errorMessage]);
       toast.error(errorMessage);
     } finally {
@@ -108,12 +79,10 @@ export default function LoginPage() {
           </div>
           <CardTitle className="text-2xl font-bold text-foreground">
             {step === "credentials" && "Sign In"}
-            {step === "2fa" && "Verify 2FA"}
             {step === "success" && "Welcome Back"}
           </CardTitle>
           <CardDescription className="text-muted-foreground">
             {step === "credentials" && "Secure access to your Nexor Wallet"}
-            {step === "2fa" && "Enter the code from your authenticator app"}
             {step === "success" && "Redirecting to your dashboard..."}
           </CardDescription>
         </CardHeader>
@@ -221,50 +190,6 @@ export default function LoginPage() {
                   </>
                 ) : (
                   "Sign In"
-                )}
-              </Button>
-            </form>
-          )}
-
-          {step === "2fa" && (
-            <form onSubmit={handle2FA} className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-foreground">
-                  6-Digit Code
-                </label>
-                <Input
-                  type="text"
-                  placeholder="000000"
-                  value={twoFACode}
-                  onChange={(e) => setTwoFACode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  maxLength={6}
-                  className="bg-input/50 border-border/50 text-foreground placeholder:text-muted-foreground/50 text-center text-2xl tracking-widest font-mono"
-                  autoFocus
-                />
-              </div>
-
-              {errors.length > 0 && (
-                <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20">
-                  {errors.map((error, i) => (
-                    <p key={i} className="text-sm text-destructive">
-                      {error}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              <Button
-                type="submit"
-                disabled={loading || twoFACode.length !== 6}
-                className="w-full bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Verifying...
-                  </>
-                ) : (
-                  "Verify"
                 )}
               </Button>
             </form>

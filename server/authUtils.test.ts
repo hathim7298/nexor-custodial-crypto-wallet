@@ -3,9 +3,6 @@ import {
   validatePassword,
   hashPassword,
   verifyPassword,
-  generateTOTPSecret,
-  generateBackupCodes,
-  verifyTOTPCode,
 } from "./authUtils";
 
 describe("Authentication Utilities", () => {
@@ -81,93 +78,6 @@ describe("Authentication Utilities", () => {
       const hash2 = await hashPassword(password);
       expect(await verifyPassword(password, hash1)).toBe(true);
       expect(await verifyPassword(password, hash2)).toBe(true);
-    });
-  });
-
-  describe("generateTOTPSecret", () => {
-    it("should generate a secret with QR code", async () => {
-      const result = await generateTOTPSecret("test@example.com");
-      expect(result.secret).toBeTruthy();
-      expect(result.qrCode).toBeTruthy();
-      expect(typeof result.secret).toBe("string");
-      expect(result.qrCode.startsWith("data:image/png;base64")).toBe(true);
-    });
-
-    it("should generate unique secrets", async () => {
-      const result1 = await generateTOTPSecret("test1@example.com");
-      const result2 = await generateTOTPSecret("test2@example.com");
-      expect(result1.secret).not.toBe(result2.secret);
-    });
-
-    it("should generate base64 encoded secret", async () => {
-      const result = await generateTOTPSecret("test@example.com");
-      expect(() => Buffer.from(result.secret, "base64")).not.toThrow();
-    });
-  });
-
-  describe("generateBackupCodes", () => {
-    it("should generate specified number of backup codes", () => {
-      const codes = generateBackupCodes(5);
-      expect(codes).toHaveLength(5);
-    });
-
-    it("should generate 10 codes by default", () => {
-      const codes = generateBackupCodes();
-      expect(codes).toHaveLength(10);
-    });
-
-    it("should generate unique codes", () => {
-      const codes = generateBackupCodes(10);
-      const uniqueCodes = new Set(codes);
-      expect(uniqueCodes.size).toBe(codes.length);
-    });
-
-    it("should generate hex-formatted codes", () => {
-      const codes = generateBackupCodes(5);
-      codes.forEach(code => {
-        expect(/^[0-9A-F]+$/.test(code)).toBe(true);
-      });
-    });
-
-    it("should generate uppercase codes", () => {
-      const codes = generateBackupCodes(5);
-      codes.forEach(code => {
-        expect(code).toBe(code.toUpperCase());
-      });
-    });
-  });
-
-  describe("verifyTOTPCode", () => {
-    it("should validate 6-digit code format", () => {
-      const validCode = "123456";
-      const invalidCode1 = "12345";
-      const invalidCode2 = "1234567";
-      const invalidCode3 = "12345a";
-      
-      expect(/^\d{6}$/.test(validCode)).toBe(true);
-      expect(/^\d{6}$/.test(invalidCode1)).toBe(false);
-      expect(/^\d{6}$/.test(invalidCode2)).toBe(false);
-      expect(/^\d{6}$/.test(invalidCode3)).toBe(false);
-    });
-
-    it("should reject code with less than 6 digits", () => {
-      const code = "12345";
-      expect(/^\d{6}$/.test(code)).toBe(false);
-    });
-
-    it("should reject code with more than 6 digits", () => {
-      const code = "1234567";
-      expect(/^\d{6}$/.test(code)).toBe(false);
-    });
-
-    it("should reject non-numeric code", () => {
-      const code = "12345a";
-      expect(/^\d{6}$/.test(code)).toBe(false);
-    });
-
-    it("should reject code with special characters", () => {
-      const code = "12345!";
-      expect(/^\d{6}$/.test(code)).toBe(false);
     });
   });
 });

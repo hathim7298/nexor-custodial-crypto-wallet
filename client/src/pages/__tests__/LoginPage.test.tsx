@@ -9,7 +9,6 @@ vi.mock("@/lib/trpc", () => ({
   trpc: {
     auth: {
       loginWithPassword: { useMutation: () => ({ mutateAsync: vi.fn() }) },
-      verify2FA: { useMutation: () => ({ mutateAsync: vi.fn() }) },
     },
   },
 }));
