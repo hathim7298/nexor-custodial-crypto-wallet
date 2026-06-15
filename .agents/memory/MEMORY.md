@@ -11,3 +11,4 @@
 - [post-login full-reload](post-login-stale-auth-me.md) — after password login use window.location.assign, not client-side navigate, or stale auth.me bounces users back to /login.
 - [OAuth removed](oauth-removed.md) — Manus OAuth deleted; email/password is the only login; session JWTs bind to hardcoded APP_ID in shared/const.ts (don't reintroduce OAuth).
 - [typecheck pre-existing failure](typecheck-preexisting-error.md) — npm run check (tsc) is NOT clean on baseline; LoginPage requires2FA error predates most tasks, don't attribute to your change or fix out of scope.
+- [wallet-address-display-reset](wallet-address-display-reset.md) — Dashboard UI revealing wallet-derived receiving addresses must compute from live `addresses` and reset its reveal flag on every wallet transition, or it leaks stale (wrong-wallet) addresses.

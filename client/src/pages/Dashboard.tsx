@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -73,7 +73,7 @@ export default function Dashboard() {
   const [mnemonic, setMnemonic] = useState("");
   const [password, setPassword] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
-  const [activeTab, setActiveTab] = useState("portfolio");
+  const [activeTab, setActiveTab] = useState("activate");
 
   // Modals
   const [showCreate, setShowCreate] = useState(false);
@@ -84,6 +84,14 @@ export default function Dashboard() {
   const [showSeedBackup, setShowSeedBackup] = useState(false);
   const [showWalletCreation, setShowWalletCreation] = useState(false);
   const [walletCreationCompleted, setWalletCreationCompleted] = useState(false);
+
+  // Activate Wallet tab (generate ETH + BSC receiving addresses)
+  const [activationGenerated, setActivationGenerated] = useState(false);
+  const [generatingActivation, setGeneratingActivation] = useState(false);
+  const activationAddresses = useMemo(
+    () => addresses.filter((a) => a.chain.id === "eth" || a.chain.id === "bnb"),
+    [addresses]
+  );
 
   // Create wallet state
   const [newMnemonic, setNewMnemonic] = useState("");
@@ -167,6 +175,7 @@ export default function Dashboard() {
       const derived = await deriveAddresses(newMnemonic);
       setAddresses(derived);
       setMnemonic(newMnemonic);
+      setActivationGenerated(false);
       setWalletState("unlocked");
       setShowCreate(false);
       toast.success("Wallet created successfully!");
@@ -195,6 +204,7 @@ export default function Dashboard() {
       const derived = await deriveAddresses(importMnemonic.trim());
       setAddresses(derived);
       setMnemonic(importMnemonic.trim());
+      setActivationGenerated(false);
       setWalletState("unlocked");
       setShowImport(false);
       toast.success("Wallet imported successfully!");
@@ -218,6 +228,7 @@ export default function Dashboard() {
       const derived = await deriveAddresses(decrypted);
       setAddresses(derived);
       setMnemonic(decrypted);
+      setActivationGenerated(false);
       setWalletState("unlocked");
       setShowUnlock(false);
       setPassword("");
@@ -232,6 +243,7 @@ export default function Dashboard() {
   function handleLock() {
     setAddresses([]);
     setMnemonic("");
+    setActivationGenerated(false);
     setWalletState("locked");
     toast.info("Wallet locked");
   }
@@ -240,8 +252,33 @@ export default function Dashboard() {
     clearWallet();
     setAddresses([]);
     setMnemonic("");
+    setActivationGenerated(false);
     setWalletState("none");
     toast.success("Wallet deleted from this device");
+  }
+
+  async function handleGenerateActivation() {
+    setGeneratingActivation(true);
+    try {
+      let derived = addresses;
+      if (!derived.length && mnemonic) {
+        derived = await deriveAddresses(mnemonic);
+        setAddresses(derived);
+      }
+      const wanted = derived.filter(
+        (a) => a.chain.id === "eth" || a.chain.id === "bnb"
+      );
+      if (!wanted.length) {
+        toast.error("No wallet available to generate addresses");
+        return;
+      }
+      setActivationGenerated(true);
+      toast.success("ETH + BSC addresses generated");
+    } catch (e: any) {
+      toast.error("Failed to generate addresses: " + e.message);
+    } finally {
+      setGeneratingActivation(false);
+    }
   }
 
   function copyAddress(address: string) {
@@ -437,7 +474,10 @@ export default function Dashboard() {
           <div className="space-y-8">
             {/* Dashboard Tabs */}
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-              <TabsList className="grid w-full grid-cols-4 bg-secondary/20 border border-border/30 p-1">
+              <TabsList className="grid w-full grid-cols-5 bg-secondary/20 border border-border/30 p-1">
+                <TabsTrigger value="activate" className="text-xs sm:text-sm">
+                  Activate
+                </TabsTrigger>
                 <TabsTrigger value="portfolio" className="text-xs sm:text-sm">
                   Portfolio
                 </TabsTrigger>
@@ -451,6 +491,105 @@ export default function Dashboard() {
                   Addresses
                 </TabsTrigger>
               </TabsList>
+
+              {/* Activate Wallet Tab */}
+              <TabsContent value="activate" className="space-y-6">
+                <Card className="bg-card/60 backdrop-blur border-border/30">
+                  <CardContent className="p-6 space-y-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-neon-cyan/20 to-neon-purple/20 border border-border/50 flex items-center justify-center">
+                        <Wallet className="w-6 h-6 text-neon-cyan" />
+                      </div>
+                      <div>
+                        <h2 className="text-xl font-bold text-foreground">
+                          Activate Your Wallet
+                        </h2>
+                        <p className="text-sm text-muted-foreground">
+                          Generate your Ethereum (ETH) and BNB Smart Chain (BSC) receiving addresses.
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      These addresses are derived locally from your seed phrase on this
+                      device and are ready to receive ETH, BNB, and supported tokens. No
+                      deposit is required to generate them.
+                    </p>
+                    <Button
+                      onClick={handleGenerateActivation}
+                      disabled={generatingActivation}
+                      className="bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90 glow-cyan"
+                    >
+                      {generatingActivation ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <Wallet className="w-4 h-4 mr-2" />
+                      )}
+                      Generate ETH + BSC Addresses
+                    </Button>
+                  </CardContent>
+                </Card>
+
+                {activationGenerated && activationAddresses.length > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {activationAddresses.map((item) => (
+                      <Card
+                        key={item.chain.id}
+                        className="bg-card/60 backdrop-blur border-border/30 hover:border-border/60 transition-all duration-200"
+                      >
+                        <CardContent className="p-4">
+                          <div className="flex items-center gap-2 mb-3">
+                            <span
+                              className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold"
+                              style={{
+                                backgroundColor: item.chain.color + "20",
+                                color: item.chain.color,
+                              }}
+                            >
+                              {item.chain.icon}
+                            </span>
+                            <div>
+                              <p className="text-sm font-semibold text-foreground">
+                                {item.chain.name}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                {item.chain.symbol}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="bg-secondary/30 rounded-lg p-2 mb-3">
+                            <p className="text-xs font-mono text-muted-foreground break-all">
+                              {item.address}
+                            </p>
+                          </div>
+                          <div className="flex gap-2">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => copyAddress(item.address)}
+                              className="text-neon-cyan hover:text-neon-cyan/80 flex-1 text-xs"
+                            >
+                              <Copy className="w-3.5 h-3.5 mr-1" /> Copy
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setShowQR({
+                                  address: item.address,
+                                  chain: item.chain.name,
+                                })
+                              }
+                              className="text-neon-green hover:text-neon-green/80 flex-1 text-xs"
+                            >
+                              <QrCode className="w-3.5 h-3.5 mr-1" /> Receive
+                            </Button>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </TabsContent>
 
               {/* Portfolio Tab */}
               <TabsContent value="portfolio" className="space-y-6">
