@@ -10,7 +10,7 @@
 - [owner admin bootstrap](owner-admin-bootstrap.md) — first prod admin created via a secret-token-gated email+password bootstrap (OAuth was blocked); remove OWNER_BOOTSTRAP_TOKEN after use.
 - [post-login full-reload](post-login-stale-auth-me.md) — after password login use window.location.assign, not client-side navigate, or stale auth.me bounces users back to /login.
 - [OAuth removed](oauth-removed.md) — Manus OAuth deleted; email/password is the only login; session JWTs bind to hardcoded APP_ID in shared/const.ts (don't reintroduce OAuth).
-- [typecheck status](typecheck-preexisting-error.md) — as of 2026-06-16 `npm run check` (tsc) is CLEAN; the old LoginPage requires2FA baseline error is resolved. If check fails, suspect your own change first.
+- [typecheck baseline](typecheck-preexisting-error.md) — `npm run check` (tsc) baseline is CLEAN; the old LoginPage requires2FA error was resolved; if check fails, suspect your own change first.
 - [wallet-address-display-reset](wallet-address-display-reset.md) — Dashboard UI revealing wallet-derived receiving addresses must compute from live `addresses` and reset its reveal flag on every wallet transition, or it leaks stale (wrong-wallet) addresses.
 - [tRPC ctx has no session token](ctx-no-session-token.md) — ctx is {req,res,user} only; current PG session token lives in the cookie JWT, not ctx; session-scoped mutations (e.g. password change) revoke ALL sessions.
 - [deposit address override](deposit-address-override.md) — admin per-user/per-chain receive-only address override on a non-custodial wallet; must disclose + keep Send on seed-derived id.

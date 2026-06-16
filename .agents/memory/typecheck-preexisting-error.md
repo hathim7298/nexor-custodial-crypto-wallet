@@ -1,17 +1,17 @@
 ---
-name: typecheck pre-existing failure
-description: The repo's tsc type-check is NOT clean on baseline; one pre-existing error is unrelated to most tasks.
+name: typecheck baseline is clean
+description: The repo's tsc type-check passes on baseline; the old LoginPage requires2FA error was resolved.
 ---
 
-As of June 2026, `npm run check` (`tsc --noEmit`) reports a pre-existing
-error in `client/src/pages/LoginPage.tsx`: `Property 'requires2FA' does not
-exist on type '{ success: boolean; }'`. It comes from a half-wired 2FA login
-flow whose backend procedure return type lacks `requires2FA`.
+`npm run check` (`tsc --noEmit`) passes cleanly on the baseline. The previously
+tracked pre-existing error in `client/src/pages/LoginPage.tsx`
+(`Property 'requires2FA' does not exist on type '{ success: boolean; }'`, from a
+half-wired 2FA login flow) is no longer present.
 
-**Why:** Vite dev uses esbuild (no type-check), so the app runs fine and this
-error is easy to miss until you run `tsc` or task validation.
+**Why:** Vite dev uses esbuild (no type-check), so the app runs even when `tsc`
+would complain — type errors only surface when you run `npm run check` or task
+validation. Worth knowing so a green app doesn't lull you into skipping `tsc`.
 
-**How to apply:** When validating an unrelated change, don't attribute this
-red to your work and don't "fix" it as scope creep — it predates the change.
-Only address it if the task is actually about the 2FA/login flow (then fix the
-auth procedure's return type, not just the client cast).
+**How to apply:** If `npm run check` reports an error, suspect your own change
+first — the baseline is clean, so a new red is almost certainly yours, not
+inherited tech debt.
