@@ -173,6 +173,35 @@ export const pgBalanceTransactions = pgTable(
   ]
 );
 
+// USDC deposits — admin-recorded USDC-equivalent credits with a network
+// (ETH/BSC) and an approval workflow. A "pending" deposit does NOT touch the
+// user's spendable balance; only an "approved" deposit credits the wallet.
+export const pgUsdcDeposits = pgTable(
+  "usdc_deposits",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    network: varchar("network", { length: 16 }).notNull(),
+    amount: varchar("amount", { length: 64 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull().default("pending"),
+    note: text("note"),
+    createdBy: varchar("created_by", { length: 64 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    approvedBy: varchar("approved_by", { length: 64 }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("idx_usdc_deposits_created").on(t.createdAt.desc()),
+    index("idx_usdc_deposits_user").on(t.userId),
+  ]
+);
+export type PgUsdcDeposit = typeof pgUsdcDeposits.$inferSelect;
+export type InsertPgUsdcDeposit = typeof pgUsdcDeposits.$inferInsert;
+
 // Trades — buy/sell trades executed by users.
 export const pgTrades = pgTable(
   "trades",
@@ -1169,6 +1198,229 @@ export async function getBalanceTransactions(
     .from(pgBalanceTransactions)
     .where(eq(pgBalanceTransactions.userId, userId))
     .orderBy(desc(pgBalanceTransactions.createdAt));
+}
+
+// ── USDC deposits (admin-recorded USDC-equivalent credits) ───────────────────
+//
+// All approved USDC is consolidated into a single wallet-balance row (one
+// "USDC" holding per user) regardless of source network, so the customer sees
+// one USDC asset rather than a duplicate per chain. The originating network
+// (ETH/BSC) is preserved on the deposit record and on the ledger note for
+// auditing. Crediting happens exactly once — at approval time — inside a
+// transaction, and a conditional status update guarantees a pending deposit
+// can never be double-credited by concurrent approvals.
+export const USDC_BALANCE_CHAIN_ID = "usdc";
+export const USDC_SYMBOL = "USDC";
+
+async function creditUsdcBalanceTx(
+  tx: any,
+  userId: number,
+  amount: string,
+  note: string | null,
+  adminOpenId: string
+): Promise<void> {
+  // Atomic upsert keyed on the unique (user_id, chain_id) index. The increment
+  // is computed in SQL (balance + amount) rather than read-modify-write in JS,
+  // so two concurrent credits each apply their delta instead of one silently
+  // overwriting the other.
+  await tx
+    .insert(pgWalletBalances)
+    .values({
+      userId,
+      chainId: USDC_BALANCE_CHAIN_ID,
+      symbol: USDC_SYMBOL,
+      balance: amount,
+    })
+    .onConflictDoUpdate({
+      target: [pgWalletBalances.userId, pgWalletBalances.chainId],
+      set: {
+        balance: sql`(${pgWalletBalances.balance}::numeric + ${amount}::numeric)::text`,
+        updatedAt: new Date(),
+      },
+    });
+
+  await tx.insert(pgBalanceTransactions).values({
+    userId,
+    chainId: USDC_BALANCE_CHAIN_ID,
+    symbol: USDC_SYMBOL,
+    amount,
+    type: "credit",
+    note,
+    createdBy: adminOpenId,
+  });
+}
+
+function usdcLedgerNote(network: string, note: string | null): string {
+  const base = `USDC deposit via ${network.toUpperCase()}`;
+  return note ? `${base} — ${note}` : base;
+}
+
+export async function createUsdcDeposit(input: {
+  userId: number;
+  network: string;
+  amount: string;
+  status: "pending" | "approved";
+  note: string | null;
+  adminOpenId: string;
+}): Promise<PgUsdcDeposit> {
+  const db = getPgDb();
+  return db.transaction(async (tx) => {
+    const approved = input.status === "approved";
+    const now = new Date();
+    const [row] = await tx
+      .insert(pgUsdcDeposits)
+      .values({
+        userId: input.userId,
+        network: input.network,
+        amount: input.amount,
+        status: input.status,
+        note: input.note,
+        createdBy: input.adminOpenId,
+        approvedBy: approved ? input.adminOpenId : null,
+        approvedAt: approved ? now : null,
+      })
+      .returning();
+
+    if (approved) {
+      await creditUsdcBalanceTx(
+        tx,
+        input.userId,
+        input.amount,
+        usdcLedgerNote(input.network, input.note),
+        input.adminOpenId
+      );
+    }
+    return row;
+  });
+}
+
+export async function approveUsdcDeposit(
+  depositId: number,
+  adminOpenId: string
+): Promise<PgUsdcDeposit> {
+  const db = getPgDb();
+  return db.transaction(async (tx) => {
+    const now = new Date();
+    // Conditional update: only a row still "pending" flips to "approved". A
+    // concurrent approval will match zero rows here, so the credit below runs
+    // at most once per deposit.
+    const [row] = await tx
+      .update(pgUsdcDeposits)
+      .set({ status: "approved", approvedBy: adminOpenId, approvedAt: now })
+      .where(
+        and(
+          eq(pgUsdcDeposits.id, depositId),
+          eq(pgUsdcDeposits.status, "pending")
+        )
+      )
+      .returning();
+
+    if (!row) {
+      const [exists] = await tx
+        .select()
+        .from(pgUsdcDeposits)
+        .where(eq(pgUsdcDeposits.id, depositId))
+        .limit(1);
+      throw new Error(
+        exists ? "Deposit is already approved" : "Deposit not found"
+      );
+    }
+
+    await creditUsdcBalanceTx(
+      tx,
+      row.userId,
+      row.amount,
+      usdcLedgerNote(row.network, row.note),
+      adminOpenId
+    );
+    return row;
+  });
+}
+
+export async function deleteUsdcDeposit(depositId: number): Promise<void> {
+  const db = getPgDb();
+  // Only pending deposits may be removed; an approved deposit has already
+  // credited the balance, so deleting its record would desync the ledger.
+  const deleted = await db
+    .delete(pgUsdcDeposits)
+    .where(
+      and(eq(pgUsdcDeposits.id, depositId), eq(pgUsdcDeposits.status, "pending"))
+    )
+    .returning();
+  if (!deleted.length) {
+    throw new Error("Only pending deposits can be deleted");
+  }
+}
+
+export async function listUsdcDeposits() {
+  const db = getPgDb();
+  return db
+    .select({
+      id: pgUsdcDeposits.id,
+      userId: pgUsdcDeposits.userId,
+      userName: pgUsers.name,
+      userEmail: pgUsers.email,
+      network: pgUsdcDeposits.network,
+      amount: pgUsdcDeposits.amount,
+      status: pgUsdcDeposits.status,
+      note: pgUsdcDeposits.note,
+      createdAt: pgUsdcDeposits.createdAt,
+      approvedAt: pgUsdcDeposits.approvedAt,
+    })
+    .from(pgUsdcDeposits)
+    .leftJoin(pgUsers, eq(pgUsdcDeposits.userId, pgUsers.id))
+    .orderBy(desc(pgUsdcDeposits.createdAt));
+}
+
+// Atomically zero out a single (user, chain) balance and record the exact
+// debited amount. The row is locked FOR UPDATE so a concurrent credit cannot
+// leave a residual balance behind, unlike a client-supplied debit amount.
+export async function clearBalance(opts: {
+  userId: number;
+  chainId: string;
+  adminOpenId: string;
+}): Promise<{ cleared: string }> {
+  const db = getPgDb();
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(pgWalletBalances)
+      .where(
+        and(
+          eq(pgWalletBalances.userId, opts.userId),
+          eq(pgWalletBalances.chainId, opts.chainId)
+        )
+      )
+      .for("update")
+      .limit(1);
+
+    if (!existing || parseFloat(existing.balance) <= 0) {
+      throw new Error("Balance is already zero");
+    }
+
+    const cleared = existing.balance;
+    await tx
+      .update(pgWalletBalances)
+      .set({ balance: "0", updatedAt: new Date() })
+      .where(
+        and(
+          eq(pgWalletBalances.userId, opts.userId),
+          eq(pgWalletBalances.chainId, opts.chainId)
+        )
+      );
+
+    await tx.insert(pgBalanceTransactions).values({
+      userId: opts.userId,
+      chainId: opts.chainId,
+      symbol: existing.symbol,
+      amount: cleared,
+      type: "debit",
+      note: "Balance cleared by admin",
+      createdBy: opts.adminOpenId,
+    });
+
+    return { cleared };
+  });
 }
 
 // ── Address book (saved send recipients) ─────────────────────────────────────

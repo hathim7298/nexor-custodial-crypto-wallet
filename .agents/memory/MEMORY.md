@@ -10,8 +10,9 @@
 - [owner admin bootstrap](owner-admin-bootstrap.md) — first prod admin created via a secret-token-gated email+password bootstrap (OAuth was blocked); remove OWNER_BOOTSTRAP_TOKEN after use.
 - [post-login full-reload](post-login-stale-auth-me.md) — after password login use window.location.assign, not client-side navigate, or stale auth.me bounces users back to /login.
 - [OAuth removed](oauth-removed.md) — Manus OAuth deleted; email/password is the only login; session JWTs bind to hardcoded APP_ID in shared/const.ts (don't reintroduce OAuth).
-- [typecheck pre-existing failure](typecheck-preexisting-error.md) — npm run check (tsc) is NOT clean on baseline; LoginPage requires2FA error predates most tasks, don't attribute to your change or fix out of scope.
+- [typecheck status](typecheck-preexisting-error.md) — as of 2026-06-16 `npm run check` (tsc) is CLEAN; the old LoginPage requires2FA baseline error is resolved. If check fails, suspect your own change first.
 - [wallet-address-display-reset](wallet-address-display-reset.md) — Dashboard UI revealing wallet-derived receiving addresses must compute from live `addresses` and reset its reveal flag on every wallet transition, or it leaks stale (wrong-wallet) addresses.
 - [tRPC ctx has no session token](ctx-no-session-token.md) — ctx is {req,res,user} only; current PG session token lives in the cookie JWT, not ctx; session-scoped mutations (e.g. password change) revoke ALL sessions.
 - [deposit address override](deposit-address-override.md) — admin per-user/per-chain receive-only address override on a non-custodial wallet; must disclose + keep Send on seed-derived id.
 - [Balance denomination](balance-denomination.md) — balances/transactions are native token QUANTITIES (mixed units), not USD; any $ figure must convert via live prices (valuation.ts) and exclude unpriced assets.
+- [Atomic ledger mutations](atomic-ledger-mutations.md) — balance changes must be atomic SQL (ON CONFLICT increment / SELECT FOR UPDATE), never JS read-modify-write; + USDC deposit consolidates to one chainId="usdc" row.

@@ -39,6 +39,11 @@ import {
   addBalance,
   debitBalance,
   getBalanceTransactions,
+  createUsdcDeposit,
+  approveUsdcDeposit,
+  deleteUsdcDeposit,
+  listUsdcDeposits,
+  clearBalance,
   getAllUsers,
   getAllBalancesWithUsers,
   submitKyc,
@@ -704,6 +709,84 @@ export const appRouter = router({
           adminEmail: ctx.user.email ?? null,
         });
         return { success: true };
+      }),
+
+    // USDC-equivalent deposits — admin records a USDC credit for a user with a
+    // source network (ETH/BSC) and an approval status. "approved" credits the
+    // wallet immediately; "pending" only records it until approved later.
+    listUsdcDeposits: adminProcedure.query(async () => {
+      return listUsdcDeposits();
+    }),
+
+    createUsdcDeposit: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          network: z.enum(["eth", "bsc"]),
+          // Strict positive decimal: rejects partial parses like "1abc" and
+          // non-finite values like "Infinity" that parseFloat would accept.
+          amount: z
+            .string()
+            .trim()
+            .max(64, "Amount is too long")
+            .regex(/^\d+(\.\d+)?$/, "Amount must be a positive decimal number")
+            .refine((v) => Number(v) > 0, "Amount must be greater than zero"),
+          status: z.enum(["pending", "approved"]),
+          note: z.string().trim().max(500).optional(),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        return createUsdcDeposit({
+          userId: input.userId,
+          network: input.network,
+          amount: input.amount,
+          status: input.status,
+          note: input.note || null,
+          adminOpenId: ctx.user.openId,
+        });
+      }),
+
+    approveUsdcDeposit: adminProcedure
+      .input(z.object({ depositId: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        try {
+          return await approveUsdcDeposit(input.depositId, ctx.user.openId);
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
+        }
+      }),
+
+    deleteUsdcDeposit: adminProcedure
+      .input(z.object({ depositId: z.number().int().positive() }))
+      .mutation(async ({ input }) => {
+        try {
+          await deleteUsdcDeposit(input.depositId);
+          return { success: true };
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
+        }
+      }),
+
+    // Atomically zero out a single user/chain balance (the "Clear" action in
+    // the All Balances tab). Uses a row-locked server-side debit so a stale
+    // client amount can't leave a residual balance.
+    clearBalance: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          chainId: z.string().min(1).max(32),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        try {
+          return await clearBalance({
+            userId: input.userId,
+            chainId: input.chainId,
+            adminOpenId: ctx.user.openId,
+          });
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
+        }
       }),
 
     // KYC admin
