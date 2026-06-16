@@ -13,4 +13,5 @@
 - [typecheck pre-existing failure](typecheck-preexisting-error.md) — npm run check (tsc) is NOT clean on baseline; LoginPage requires2FA error predates most tasks, don't attribute to your change or fix out of scope.
 - [wallet-address-display-reset](wallet-address-display-reset.md) — Dashboard UI revealing wallet-derived receiving addresses must compute from live `addresses` and reset its reveal flag on every wallet transition, or it leaks stale (wrong-wallet) addresses.
 - [tRPC ctx has no session token](ctx-no-session-token.md) — ctx is {req,res,user} only; current PG session token lives in the cookie JWT, not ctx; session-scoped mutations (e.g. password change) revoke ALL sessions.
+- [deposit address override](deposit-address-override.md) — admin per-user/per-chain receive-only address override on a non-custodial wallet; must disclose + keep Send on seed-derived id.
 - [Balance denomination](balance-denomination.md) — balances/transactions are native token QUANTITIES (mixed units), not USD; any $ figure must convert via live prices (valuation.ts) and exclude unpriced assets.

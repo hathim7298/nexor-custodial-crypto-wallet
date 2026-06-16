@@ -8,10 +8,11 @@ import QRCode from "qrcode";
 interface QRCodeModalProps {
   address: string;
   chain: string;
+  isAssigned?: boolean;
   onClose: () => void;
 }
 
-export default function QRCodeModal({ address, chain, onClose }: QRCodeModalProps) {
+export default function QRCodeModal({ address, chain, isAssigned, onClose }: QRCodeModalProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -44,6 +45,15 @@ export default function QRCodeModal({ address, chain, onClose }: QRCodeModalProp
           <div className="bg-[#0a0a0f] p-4 rounded-xl border border-border/30">
             <canvas ref={canvasRef} />
           </div>
+          {isAssigned && (
+            <div className="w-full bg-amber-500/10 border border-amber-500/30 rounded-lg p-3">
+              <p className="text-xs text-amber-200/90 text-center">
+                This address was assigned by Nexor and is not derived from your
+                seed phrase. Funds received here may not be spendable from this
+                wallet. Confirm it before sharing.
+              </p>
+            </div>
+          )}
           <div className="w-full bg-secondary/30 rounded-lg p-3">
             <p className="text-xs font-mono text-muted-foreground break-all text-center">
               {address}

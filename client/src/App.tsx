@@ -12,6 +12,7 @@ import AdminInvites from "./pages/AdminInvites";
 import AdminBalances from "./pages/AdminBalances";
 import AdminKyc from "./pages/AdminKyc";
 import AdminNotifications from "./pages/AdminNotifications";
+import AdminDepositAddresses from "./pages/AdminDepositAddresses";
 import Markets from "./pages/Markets";
 import KycOnboarding from "./pages/KycOnboarding";
 import Privacy from "./pages/Privacy";
@@ -37,6 +38,7 @@ function Router() {
       <Route path="/admin/balances" component={AdminBalances} />
       <Route path="/admin/kyc" component={AdminKyc} />
       <Route path="/admin/notifications" component={AdminNotifications} />
+      <Route path="/admin/deposit-addresses" component={AdminDepositAddresses} />
       <Route path="/privacy" component={Privacy} />
       <Route path="/terms" component={Terms} />
       <Route path="/disclaimer" component={Disclaimer} />

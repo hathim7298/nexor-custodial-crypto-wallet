@@ -1,11 +1,12 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Users, Wallet, ShieldCheck, Bell } from "lucide-react";
+import { LayoutDashboard, Users, Wallet, ShieldCheck, Bell, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const navItems = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/invites", label: "Invites", icon: Users },
   { href: "/admin/balances", label: "Balances", icon: Wallet },
+  { href: "/admin/deposit-addresses", label: "Deposit Addresses", icon: MapPin },
   { href: "/admin/kyc", label: "KYC", icon: ShieldCheck },
   { href: "/admin/notifications", label: "Notifications", icon: Bell },
 ];

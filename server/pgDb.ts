@@ -318,6 +318,59 @@ export const pgPriceAlerts = pgTable(
   (t) => [index("idx_price_alerts_user").on(t.userId)]
 );
 
+// Admin-assigned deposit address overrides. When a row exists for a (user,
+// chain) pair, the user is shown THIS address as their receive/deposit address
+// for that chain instead of the address derived locally from their seed phrase.
+export const pgDepositAddresses = pgTable(
+  "deposit_addresses",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    chainId: varchar("chain_id", { length: 32 }).notNull(),
+    address: varchar("address", { length: 128 }).notNull(),
+    updatedByAdminId: integer("updated_by_admin_id").references(
+      () => pgUsers.id,
+      { onDelete: "set null" }
+    ),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_deposit_addresses_user_chain").on(t.userId, t.chainId),
+    index("idx_deposit_addresses_user").on(t.userId),
+  ]
+);
+
+// Append-only audit trail for deposit-address overrides. This is a financial
+// redirection surface, so every set/delete is recorded with the acting admin.
+export const pgDepositAddressAudit = pgTable(
+  "deposit_address_audit",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    chainId: varchar("chain_id", { length: 32 }).notNull(),
+    oldAddress: varchar("old_address", { length: 128 }),
+    newAddress: varchar("new_address", { length: 128 }),
+    action: varchar("action", { length: 8 }).notNull(),
+    adminId: integer("admin_id").references(() => pgUsers.id, {
+      onDelete: "set null",
+    }),
+    adminEmail: varchar("admin_email", { length: 320 }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("idx_deposit_address_audit_user").on(t.userId)]
+);
+
 export type PgUser = typeof pgUsers.$inferSelect;
 export type InsertPgUser = typeof pgUsers.$inferInsert;
 export type PgKycSubmission = typeof pgKycSubmissions.$inferSelect;
@@ -342,6 +395,8 @@ export type PgWatchlist = typeof pgWatchlist.$inferSelect;
 export type InsertPgWatchlist = typeof pgWatchlist.$inferInsert;
 export type PgPriceAlert = typeof pgPriceAlerts.$inferSelect;
 export type InsertPgPriceAlert = typeof pgPriceAlerts.$inferInsert;
+export type PgDepositAddress = typeof pgDepositAddresses.$inferSelect;
+export type InsertPgDepositAddress = typeof pgDepositAddresses.$inferInsert;
 export type PgSession = typeof pgSessions.$inferSelect;
 export type InsertPgSession = typeof pgSessions.$inferInsert;
 export type PgPost = typeof pgPosts.$inferSelect;
@@ -1152,6 +1207,132 @@ export async function deleteAddressBookEntry(
   await db
     .delete(pgAddressBook)
     .where(and(eq(pgAddressBook.id, id), eq(pgAddressBook.userId, userId)));
+}
+
+// ── Deposit address overrides (admin-assigned) ───────────────────────────────
+export async function getDepositAddresses(
+  userId: number
+): Promise<PgDepositAddress[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgDepositAddresses)
+    .where(eq(pgDepositAddresses.userId, userId));
+}
+
+export async function getAllDepositAddresses(): Promise<
+  Array<{
+    id: number;
+    userId: number;
+    userName: string | null;
+    userEmail: string | null;
+    chainId: string;
+    address: string;
+    updatedAt: Date;
+  }>
+> {
+  const db = getPgDb();
+  return db
+    .select({
+      id: pgDepositAddresses.id,
+      userId: pgDepositAddresses.userId,
+      userName: pgUsers.name,
+      userEmail: pgUsers.email,
+      chainId: pgDepositAddresses.chainId,
+      address: pgDepositAddresses.address,
+      updatedAt: pgDepositAddresses.updatedAt,
+    })
+    .from(pgDepositAddresses)
+    .leftJoin(pgUsers, eq(pgDepositAddresses.userId, pgUsers.id))
+    .orderBy(desc(pgDepositAddresses.updatedAt));
+}
+
+export async function setDepositAddress(opts: {
+  userId: number;
+  chainId: string;
+  address: string;
+  adminId: number;
+  adminEmail: string | null;
+}): Promise<PgDepositAddress> {
+  const db = getPgDb();
+  // The override write and its audit row must be atomic: a half-applied change
+  // would leave an unaudited funds-redirection or a stale prior-value record.
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(pgDepositAddresses)
+      .where(
+        and(
+          eq(pgDepositAddresses.userId, opts.userId),
+          eq(pgDepositAddresses.chainId, opts.chainId)
+        )
+      );
+    const [row] = await tx
+      .insert(pgDepositAddresses)
+      .values({
+        userId: opts.userId,
+        chainId: opts.chainId,
+        address: opts.address,
+        updatedByAdminId: opts.adminId,
+      })
+      .onConflictDoUpdate({
+        target: [pgDepositAddresses.userId, pgDepositAddresses.chainId],
+        set: {
+          address: opts.address,
+          updatedByAdminId: opts.adminId,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    await tx.insert(pgDepositAddressAudit).values({
+      userId: opts.userId,
+      chainId: opts.chainId,
+      oldAddress: existing?.address ?? null,
+      newAddress: opts.address,
+      action: "set",
+      adminId: opts.adminId,
+      adminEmail: opts.adminEmail,
+    });
+    return row;
+  });
+}
+
+export async function deleteDepositAddress(opts: {
+  userId: number;
+  chainId: string;
+  adminId: number;
+  adminEmail: string | null;
+}): Promise<void> {
+  const db = getPgDb();
+  await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(pgDepositAddresses)
+      .where(
+        and(
+          eq(pgDepositAddresses.userId, opts.userId),
+          eq(pgDepositAddresses.chainId, opts.chainId)
+        )
+      );
+    if (!existing) return;
+    await tx
+      .delete(pgDepositAddresses)
+      .where(
+        and(
+          eq(pgDepositAddresses.userId, opts.userId),
+          eq(pgDepositAddresses.chainId, opts.chainId)
+        )
+      );
+    await tx.insert(pgDepositAddressAudit).values({
+      userId: opts.userId,
+      chainId: opts.chainId,
+      oldAddress: existing.address,
+      newAddress: null,
+      action: "delete",
+      adminId: opts.adminId,
+      adminEmail: opts.adminEmail,
+    });
+  });
 }
 
 // ── Watchlist ────────────────────────────────────────────────────────────────

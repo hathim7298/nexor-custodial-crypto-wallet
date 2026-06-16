@@ -68,6 +68,10 @@ import {
   getAddressBook,
   addAddressBookEntry,
   deleteAddressBookEntry,
+  getDepositAddresses,
+  getAllDepositAddresses,
+  setDepositAddress,
+  deleteDepositAddress,
   getWatchlist,
   addWatchlistItem,
   removeWatchlistItem,
@@ -171,6 +175,12 @@ async function resolvePgUserId(ctx: { user: NonNullable<TrpcContext["user"]> }):
 const VALID_CHAIN_IDS = [
   "btc", "eth", "bnb", "matic", "avax", "arb", "op", "base", "sol", "atom", "ltc", "trx",
 ] as const;
+
+// EVM chains share the 0x…40-hex address format. Admin deposit-address
+// overrides are restricted to these so the address can be strictly validated
+// (a wrong deposit address means lost funds).
+const EVM_CHAIN_IDS = ["eth", "bnb", "matic", "avax", "arb", "op", "base"] as const;
+const EVM_ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 
 export const appRouter = router({
   system: systemRouter,
@@ -652,6 +662,50 @@ export const appRouter = router({
         return getBalanceTransactions(input.userId);
       }),
 
+    // Deposit address overrides — admin assigns the receive/deposit address a
+    // user sees for a given EVM chain, replacing their seed-derived address.
+    listDepositAddresses: adminProcedure.query(async () => {
+      return getAllDepositAddresses();
+    }),
+
+    setDepositAddress: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          chainId: z.enum(EVM_CHAIN_IDS),
+          address: z
+            .string()
+            .trim()
+            .regex(EVM_ADDRESS_RE, "Must be a valid EVM address (0x + 40 hex)."),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        return setDepositAddress({
+          userId: input.userId,
+          chainId: input.chainId,
+          address: input.address,
+          adminId: await resolvePgUserId(ctx),
+          adminEmail: ctx.user.email ?? null,
+        });
+      }),
+
+    deleteDepositAddress: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          chainId: z.enum(EVM_CHAIN_IDS),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        await deleteDepositAddress({
+          userId: input.userId,
+          chainId: input.chainId,
+          adminId: await resolvePgUserId(ctx),
+          adminEmail: ctx.user.email ?? null,
+        });
+        return { success: true };
+      }),
+
     // KYC admin
     listKyc: adminProcedure.query(async () => {
       return getAllKycSubmissions();
@@ -1029,6 +1083,14 @@ export const appRouter = router({
         await deleteAddressBookEntry(input.id, await resolvePgUserId(ctx));
         return { success: true };
       }),
+  }),
+
+  // Admin-assigned deposit address overrides (read-only for the user). Always
+  // scoped to the caller — never accepts a userId.
+  depositAddress: router({
+    mine: protectedProcedure.query(async ({ ctx }) => {
+      return getDepositAddresses(await resolvePgUserId(ctx));
+    }),
   }),
 
   // Coin watchlist

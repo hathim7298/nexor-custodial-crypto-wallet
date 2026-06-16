@@ -50,6 +50,13 @@
       "when": 1781523792877,
       "tag": "0006_shallow_medusa",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1781596780180,
+      "tag": "0007_sweet_changeling",
+      "breakpoints": true
     }
   ]
 }
