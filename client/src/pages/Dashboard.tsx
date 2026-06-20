@@ -55,6 +55,7 @@ import { CHAIN_REGISTRY } from "@/lib/chainRegistry";
 import ComplianceModal from "@/components/ComplianceModal";
 import QRCodeModal from "@/components/QRCodeModal";
 import SendModal from "@/components/SendModal";
+import LinkedWallets from "@/components/LinkedWallets";
 import SeedBackupModal from "@/components/SeedBackupModal";
 import NotificationBell from "@/components/NotificationBell";
 import PortfolioOverview from "@/components/PortfolioOverview";
@@ -128,6 +129,13 @@ export default function Dashboard() {
     }
     return m;
   }, [depositOverridesQuery.data]);
+
+  // Admin-assigned linked wallets — additive, receive-only cards shown alongside
+  // the user's own addresses (these never replace seed-derived or override ones).
+  const linkedWalletsQuery = trpc.linkedWallet.mine.useQuery(undefined, {
+    enabled: isAuthenticated,
+  });
+  const linkedWallets = linkedWalletsQuery.data ?? [];
 
   // Redirect to KYC if not approved
   useEffect(() => {
@@ -636,6 +644,12 @@ export default function Dashboard() {
                     })}
                   </div>
                 )}
+
+                <LinkedWallets
+                  wallets={linkedWallets}
+                  onCopy={copyAddress}
+                  onReceive={(info) => setShowQR(info)}
+                />
               </TabsContent>
 
               {/* Portfolio Tab */}
@@ -757,6 +771,12 @@ export default function Dashboard() {
                     );
                   })}
                 </div>
+
+                <LinkedWallets
+                  wallets={linkedWallets}
+                  onCopy={copyAddress}
+                  onReceive={(info) => setShowQR(info)}
+                />
 
                 <AddressBookManager />
               </TabsContent>

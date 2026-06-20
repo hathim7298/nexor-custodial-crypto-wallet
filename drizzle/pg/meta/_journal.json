@@ -71,6 +71,13 @@
       "when": 1781612499621,
       "tag": "0009_lying_captain_stacy",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1781963516714,
+      "tag": "0010_next_roulette",
+      "breakpoints": true
     }
   ]
 }

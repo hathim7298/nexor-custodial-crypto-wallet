@@ -3,6 +3,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
@@ -29,6 +30,8 @@ import {
   AlertTriangle,
   Save,
   Trash2,
+  Link2,
+  Plus,
 } from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
@@ -51,6 +54,14 @@ export default function AdminDepositAddresses() {
   const [selectedChain, setSelectedChain] = useState<string>("");
   const [address, setAddress] = useState("");
 
+  // Linked-wallet form (additive, multiple per user)
+  const [lwUserId, setLwUserId] = useState<string>("");
+  const [lwChain, setLwChain] = useState<string>("");
+  const [lwToken, setLwToken] = useState("");
+  const [lwAddress, setLwAddress] = useState("");
+  const [lwLabel, setLwLabel] = useState("");
+  const [lwDescription, setLwDescription] = useState("");
+
   const enabled = isAuthenticated && user?.role === "admin";
 
   const usersQuery = trpc.admin.listUsers.useQuery(undefined, { enabled });
@@ -71,6 +82,30 @@ export default function AdminDepositAddresses() {
     onSuccess: () => {
       toast.success("Deposit address cleared");
       overridesQuery.refetch();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const linkedWalletsQuery = trpc.admin.listLinkedWallets.useQuery(undefined, {
+    enabled,
+  });
+
+  const createLinkedMutation = trpc.admin.createLinkedWallet.useMutation({
+    onSuccess: () => {
+      toast.success("Linked wallet created");
+      linkedWalletsQuery.refetch();
+      setLwAddress("");
+      setLwLabel("");
+      setLwDescription("");
+      setLwToken("");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const deleteLinkedMutation = trpc.admin.deleteLinkedWallet.useMutation({
+    onSuccess: () => {
+      toast.success("Linked wallet removed");
+      linkedWalletsQuery.refetch();
     },
     onError: (err) => toast.error(err.message),
   });
@@ -99,6 +134,7 @@ export default function AdminDepositAddresses() {
   }
 
   const addressValid = EVM_ADDRESS_RE.test(address.trim());
+  const lwAddressValid = EVM_ADDRESS_RE.test(lwAddress.trim());
 
   function handleAssign() {
     if (!selectedUserId || !selectedChain || !address) {
@@ -116,6 +152,25 @@ export default function AdminDepositAddresses() {
     });
   }
 
+  function handleCreateLinked() {
+    if (!lwUserId || !lwChain || !lwAddress || !lwLabel.trim()) {
+      toast.error("User, chain, address and label are required");
+      return;
+    }
+    if (!lwAddressValid) {
+      toast.error("Enter a valid EVM address (0x + 40 hex characters)");
+      return;
+    }
+    createLinkedMutation.mutate({
+      userId: parseInt(lwUserId),
+      chainId: lwChain as EvmChainId,
+      tokenSymbol: lwToken.trim() || undefined,
+      address: lwAddress.trim(),
+      label: lwLabel.trim(),
+      description: lwDescription.trim() || undefined,
+    });
+  }
+
   return (
     <div className="min-h-screen bg-[#0a0a0f] p-6">
       <div className="max-w-7xl mx-auto space-y-6">
@@ -129,7 +184,7 @@ export default function AdminDepositAddresses() {
           >
             <ArrowLeft className="w-4 h-4 mr-1" /> Back to App
           </Button>
-          <h1 className="text-2xl font-bold gradient-text">Deposit Addresses</h1>
+          <h1 className="text-2xl font-bold gradient-text">Deposit &amp; Linked Wallets</h1>
         </div>
 
         <AdminNav />
@@ -292,6 +347,204 @@ export default function AdminDepositAddresses() {
                               className="text-destructive hover:text-destructive/80"
                             >
                               <Trash2 className="w-3.5 h-3.5 mr-1" /> Clear
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Add Linked Wallet */}
+        <Card className="bg-card/80 backdrop-blur-xl border-border/50">
+          <CardHeader>
+            <CardTitle className="text-lg text-foreground flex items-center gap-2">
+              <Link2 className="w-5 h-5 text-neon-cyan" />
+              Add Linked Wallet
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Linked wallets are additional, separately-labeled receive-only
+              wallets shown to the user alongside their normal addresses. Unlike a
+              deposit-address override, multiple can be added per user and none
+              replace the user's existing addresses. They are platform-assigned
+              and shown to the user as "not from your seed".
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="space-y-2">
+                <Label className="text-muted-foreground">User</Label>
+                <Select value={lwUserId} onValueChange={setLwUserId}>
+                  <SelectTrigger className="bg-input/50 border-border/50">
+                    <SelectValue placeholder="Choose a user..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {usersQuery.data?.map((u) => (
+                      <SelectItem key={u.id} value={u.id.toString()}>
+                        {u.name || u.email || `User #${u.id}`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-muted-foreground">Chain (EVM)</Label>
+                <Select value={lwChain} onValueChange={setLwChain}>
+                  <SelectTrigger className="bg-input/50 border-border/50">
+                    <SelectValue placeholder="Choose a chain..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {EVM_CHAINS.map((chain) => (
+                      <SelectItem key={chain.id} value={chain.id}>
+                        {chain.icon} {chain.name} ({chain.symbol})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-muted-foreground">Token (optional)</Label>
+                <Input
+                  placeholder="e.g. USDC"
+                  value={lwToken}
+                  onChange={(e) => setLwToken(e.target.value)}
+                  className="bg-input/50 border-border/50"
+                  maxLength={16}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-muted-foreground">Label</Label>
+                <Input
+                  placeholder="e.g. Linked USDC Settlement Wallet"
+                  value={lwLabel}
+                  onChange={(e) => setLwLabel(e.target.value)}
+                  className="bg-input/50 border-border/50"
+                  maxLength={128}
+                />
+              </div>
+
+              <div className="space-y-2 lg:col-span-2">
+                <Label className="text-muted-foreground">Address</Label>
+                <Input
+                  placeholder="0x..."
+                  value={lwAddress}
+                  onChange={(e) => setLwAddress(e.target.value)}
+                  className="bg-input/50 border-border/50 font-mono"
+                />
+                {lwAddress && !lwAddressValid && (
+                  <p className="text-xs text-destructive">
+                    Must be a valid EVM address (0x followed by 40 hex characters).
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2 lg:col-span-2">
+                <Label className="text-muted-foreground">
+                  Description (optional)
+                </Label>
+                <Textarea
+                  placeholder="Shown to the user on the wallet card..."
+                  value={lwDescription}
+                  onChange={(e) => setLwDescription(e.target.value)}
+                  className="bg-input/50 border-border/50 min-h-[80px]"
+                  maxLength={1000}
+                />
+              </div>
+            </div>
+
+            <Button
+              onClick={handleCreateLinked}
+              disabled={
+                createLinkedMutation.isPending ||
+                !lwUserId ||
+                !lwChain ||
+                !lwLabel.trim() ||
+                !lwAddressValid
+              }
+              className="bg-gradient-to-r from-neon-cyan to-neon-purple text-white font-semibold hover:opacity-90"
+            >
+              {createLinkedMutation.isPending ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <Plus className="w-4 h-4 mr-1" /> Add Linked Wallet
+                </>
+              )}
+            </Button>
+          </CardContent>
+        </Card>
+
+        {/* Current linked wallets */}
+        <Card className="bg-card/80 backdrop-blur-xl border-border/50">
+          <CardHeader>
+            <CardTitle className="text-lg text-foreground flex items-center gap-2">
+              <Link2 className="w-5 h-5 text-neon-green" />
+              Current Linked Wallets
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {linkedWalletsQuery.isLoading ? (
+              <div className="flex justify-center py-8">
+                <Loader2 className="w-6 h-6 animate-spin text-neon-cyan" />
+              </div>
+            ) : !linkedWalletsQuery.data?.length ? (
+              <p className="text-center text-muted-foreground py-8">
+                No linked wallets created yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-border/30">
+                      <TableHead className="text-muted-foreground">User</TableHead>
+                      <TableHead className="text-muted-foreground">Label</TableHead>
+                      <TableHead className="text-muted-foreground">
+                        Chain / Token
+                      </TableHead>
+                      <TableHead className="text-muted-foreground">Address</TableHead>
+                      <TableHead className="text-right text-muted-foreground">
+                        Action
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {linkedWalletsQuery.data.map((row) => {
+                      const chain = getChainById(row.chainId);
+                      return (
+                        <TableRow key={row.id} className="border-border/20">
+                          <TableCell className="text-foreground">
+                            {row.userName || row.userEmail || `User #${row.userId}`}
+                          </TableCell>
+                          <TableCell className="text-foreground">
+                            {row.label}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="secondary">
+                              {(row.tokenSymbol ? row.tokenSymbol + " · " : "") +
+                                (chain ? chain.name : row.chainId)}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-foreground break-all">
+                            {row.address}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                deleteLinkedMutation.mutate({ id: row.id })
+                              }
+                              disabled={deleteLinkedMutation.isPending}
+                              className="text-destructive hover:text-destructive/80"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 mr-1" /> Delete
                             </Button>
                           </TableCell>
                         </TableRow>

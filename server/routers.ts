@@ -77,6 +77,10 @@ import {
   getAllDepositAddresses,
   setDepositAddress,
   deleteDepositAddress,
+  getLinkedWallets,
+  getAllLinkedWallets,
+  createLinkedWallet,
+  deleteLinkedWallet,
   getWatchlist,
   addWatchlistItem,
   removeWatchlistItem,
@@ -711,6 +715,67 @@ export const appRouter = router({
         return { success: true };
       }),
 
+    // Linked wallets — admin assigns ADDITIONAL, separately-labeled receive-only
+    // wallets shown alongside the user's seed-derived addresses. Multiple are
+    // allowed per user and none replace the seed-derived/override addresses.
+    listLinkedWallets: adminProcedure.query(async () => {
+      return getAllLinkedWallets();
+    }),
+
+    createLinkedWallet: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          chainId: z.enum(EVM_CHAIN_IDS),
+          tokenSymbol: z
+            .string()
+            .trim()
+            .max(16)
+            .optional()
+            .transform((v) => (v ? v.toUpperCase() : null)),
+          address: z
+            .string()
+            .trim()
+            .regex(EVM_ADDRESS_RE, "Must be a valid EVM address (0x + 40 hex)."),
+          label: z.string().trim().min(1).max(128),
+          description: z
+            .string()
+            .trim()
+            .max(1000)
+            .optional()
+            .transform((v) => (v ? v : null)),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        return createLinkedWallet({
+          userId: input.userId,
+          chainId: input.chainId,
+          tokenSymbol: input.tokenSymbol,
+          address: input.address,
+          label: input.label,
+          description: input.description,
+          adminId: await resolvePgUserId(ctx),
+          adminEmail: ctx.user.email ?? null,
+        });
+      }),
+
+    deleteLinkedWallet: adminProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        const removed = await deleteLinkedWallet({
+          id: input.id,
+          adminId: await resolvePgUserId(ctx),
+          adminEmail: ctx.user.email ?? null,
+        });
+        if (!removed) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Linked wallet not found",
+          });
+        }
+        return { success: true };
+      }),
+
     // USDC-equivalent deposits — admin records a USDC credit for a user with a
     // source network (ETH/BSC) and an approval status. "approved" credits the
     // wallet immediately; "pending" only records it until approved later.
@@ -1173,6 +1238,14 @@ export const appRouter = router({
   depositAddress: router({
     mine: protectedProcedure.query(async ({ ctx }) => {
       return getDepositAddresses(await resolvePgUserId(ctx));
+    }),
+  }),
+
+  // Linked wallets (admin-assigned, additive, read-only for the user). Always
+  // scoped to the caller — never accepts a userId.
+  linkedWallet: router({
+    mine: protectedProcedure.query(async ({ ctx }) => {
+      return getLinkedWallets(await resolvePgUserId(ctx));
     }),
   }),
 

@@ -400,6 +400,63 @@ export const pgDepositAddressAudit = pgTable(
   (t) => [index("idx_deposit_address_audit_user").on(t.userId)]
 );
 
+// Linked wallets — admin-assigned, separately-labeled, receive-only wallets shown
+// to a user ALONGSIDE their seed-derived addresses. Unlike deposit-address
+// overrides (one per chain, replacing the seed address), MULTIPLE linked wallets
+// are allowed per user. This is a funds-redirection surface, so writes are audited.
+export const pgLinkedWallets = pgTable(
+  "linked_wallets",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    chainId: varchar("chain_id", { length: 32 }).notNull(),
+    tokenSymbol: varchar("token_symbol", { length: 16 }),
+    address: varchar("address", { length: 128 }).notNull(),
+    label: varchar("label", { length: 128 }).notNull(),
+    description: text("description"),
+    createdByAdminId: integer("created_by_admin_id").references(
+      () => pgUsers.id,
+      { onDelete: "set null" }
+    ),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("idx_linked_wallets_user").on(t.userId)]
+);
+
+// Append-only audit trail for linked wallets. Stores full scalar snapshots (not a
+// FK to the wallet row) so delete audits remain meaningful after the row is gone.
+export const pgLinkedWalletAudit = pgTable(
+  "linked_wallet_audit",
+  {
+    id: serial("id").primaryKey(),
+    linkedWalletId: integer("linked_wallet_id"),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => pgUsers.id, { onDelete: "cascade" }),
+    chainId: varchar("chain_id", { length: 32 }).notNull(),
+    tokenSymbol: varchar("token_symbol", { length: 16 }),
+    address: varchar("address", { length: 128 }),
+    label: varchar("label", { length: 128 }),
+    description: text("description"),
+    action: varchar("action", { length: 8 }).notNull(),
+    adminId: integer("admin_id").references(() => pgUsers.id, {
+      onDelete: "set null",
+    }),
+    adminEmail: varchar("admin_email", { length: 320 }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("idx_linked_wallet_audit_user").on(t.userId)]
+);
+
 export type PgUser = typeof pgUsers.$inferSelect;
 export type InsertPgUser = typeof pgUsers.$inferInsert;
 export type PgKycSubmission = typeof pgKycSubmissions.$inferSelect;
@@ -426,6 +483,8 @@ export type PgPriceAlert = typeof pgPriceAlerts.$inferSelect;
 export type InsertPgPriceAlert = typeof pgPriceAlerts.$inferInsert;
 export type PgDepositAddress = typeof pgDepositAddresses.$inferSelect;
 export type InsertPgDepositAddress = typeof pgDepositAddresses.$inferInsert;
+export type PgLinkedWallet = typeof pgLinkedWallets.$inferSelect;
+export type InsertPgLinkedWallet = typeof pgLinkedWallets.$inferInsert;
 export type PgSession = typeof pgSessions.$inferSelect;
 export type InsertPgSession = typeof pgSessions.$inferInsert;
 export type PgPost = typeof pgPosts.$inferSelect;
@@ -1584,6 +1643,125 @@ export async function deleteDepositAddress(opts: {
       adminId: opts.adminId,
       adminEmail: opts.adminEmail,
     });
+  });
+}
+
+// ── Linked wallets (admin-assigned, additive, receive-only) ──────────────────
+export async function getLinkedWallets(
+  userId: number
+): Promise<PgLinkedWallet[]> {
+  const db = getPgDb();
+  return db
+    .select()
+    .from(pgLinkedWallets)
+    .where(eq(pgLinkedWallets.userId, userId))
+    .orderBy(desc(pgLinkedWallets.createdAt));
+}
+
+export async function getAllLinkedWallets(): Promise<
+  Array<{
+    id: number;
+    userId: number;
+    userName: string | null;
+    userEmail: string | null;
+    chainId: string;
+    tokenSymbol: string | null;
+    address: string;
+    label: string;
+    description: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }>
+> {
+  const db = getPgDb();
+  return db
+    .select({
+      id: pgLinkedWallets.id,
+      userId: pgLinkedWallets.userId,
+      userName: pgUsers.name,
+      userEmail: pgUsers.email,
+      chainId: pgLinkedWallets.chainId,
+      tokenSymbol: pgLinkedWallets.tokenSymbol,
+      address: pgLinkedWallets.address,
+      label: pgLinkedWallets.label,
+      description: pgLinkedWallets.description,
+      createdAt: pgLinkedWallets.createdAt,
+      updatedAt: pgLinkedWallets.updatedAt,
+    })
+    .from(pgLinkedWallets)
+    .leftJoin(pgUsers, eq(pgLinkedWallets.userId, pgUsers.id))
+    .orderBy(desc(pgLinkedWallets.createdAt));
+}
+
+export async function createLinkedWallet(opts: {
+  userId: number;
+  chainId: string;
+  tokenSymbol: string | null;
+  address: string;
+  label: string;
+  description: string | null;
+  adminId: number;
+  adminEmail: string | null;
+}): Promise<PgLinkedWallet> {
+  const db = getPgDb();
+  // The wallet write and its audit row must be atomic: a half-applied change
+  // would leave an unaudited funds-redirection surface.
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(pgLinkedWallets)
+      .values({
+        userId: opts.userId,
+        chainId: opts.chainId,
+        tokenSymbol: opts.tokenSymbol,
+        address: opts.address,
+        label: opts.label,
+        description: opts.description,
+        createdByAdminId: opts.adminId,
+      })
+      .returning();
+    await tx.insert(pgLinkedWalletAudit).values({
+      linkedWalletId: row.id,
+      userId: opts.userId,
+      chainId: opts.chainId,
+      tokenSymbol: opts.tokenSymbol,
+      address: opts.address,
+      label: opts.label,
+      description: opts.description,
+      action: "create",
+      adminId: opts.adminId,
+      adminEmail: opts.adminEmail,
+    });
+    return row;
+  });
+}
+
+export async function deleteLinkedWallet(opts: {
+  id: number;
+  adminId: number;
+  adminEmail: string | null;
+}): Promise<boolean> {
+  const db = getPgDb();
+  return db.transaction(async (tx) => {
+    // DELETE ... RETURNING so the audited snapshot is exactly the row this
+    // statement removed — concurrent deletes can't double-audit a single row.
+    const [existing] = await tx
+      .delete(pgLinkedWallets)
+      .where(eq(pgLinkedWallets.id, opts.id))
+      .returning();
+    if (!existing) return false;
+    await tx.insert(pgLinkedWalletAudit).values({
+      linkedWalletId: existing.id,
+      userId: existing.userId,
+      chainId: existing.chainId,
+      tokenSymbol: existing.tokenSymbol,
+      address: existing.address,
+      label: existing.label,
+      description: existing.description,
+      action: "delete",
+      adminId: opts.adminId,
+      adminEmail: opts.adminEmail,
+    });
+    return true;
   });
 }
 
