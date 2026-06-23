@@ -153,9 +153,17 @@ export default function Dashboard() {
     }
   }, []);
 
-  // Show wallet creation modal on first login if not completed
+  // Show wallet creation modal on first login if not completed.
+  // Admins manage the platform and don't need a personal USDC receiving
+  // wallet, so they are never prompted with the mandatory setup flow.
   useEffect(() => {
-    if (isAuthenticated && user?.id && !walletCreationCompleted && !showWalletCreation) {
+    if (
+      isAuthenticated &&
+      user?.id &&
+      user.role !== "admin" &&
+      !walletCreationCompleted &&
+      !showWalletCreation
+    ) {
       const completed = localStorage.getItem(`wallet_creation_${user.id}`);
       if (!completed) {
         setShowWalletCreation(true);
@@ -163,7 +171,7 @@ export default function Dashboard() {
         setWalletCreationCompleted(true);
       }
     }
-  }, [isAuthenticated, user?.id, walletCreationCompleted, showWalletCreation]);
+  }, [isAuthenticated, user?.id, user?.role, walletCreationCompleted, showWalletCreation]);
 
   // Redirect if not authenticated
   useEffect(() => {
