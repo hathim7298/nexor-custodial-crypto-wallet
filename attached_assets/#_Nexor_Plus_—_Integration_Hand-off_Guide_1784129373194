@@ -1,0 +1,35 @@
+
+
+Goal: add a new tab called **Nexor Plus** to the Nexor project's customer dashboard, containing the complete Circle Wallets app built in the "Circle Wallets Platform" project (portfolio overview, wallet detail, receive with QR, withdraw with fee estimation), backed by the Circle Developer-Controlled Wallets API.
+
+Give this guide plus `nexor-plus-handoff.zip` to the agent in the Nexor workspace.
+
+## What's in the zip
+
+- `artifacts/api-server/` — Express 5 backend wrapping `@circle-fin/developer-controlled-wallets`. Routes: config, entity-secret registration, wallets (create/list/detail/balances/NFTs/transactions/transfers/fee estimation), token prices, health.
+- `artifacts/customer/` — the customer-facing React + Vite frontend ("NEXUS" dark Binance-style theme). Pages: `/` portfolio overview, `/wallet/:id` detail with Receive (QR) and Withdraw (fee estimation) modals.
+- `lib/api-spec/` — `openapi.yaml`, the source of truth for the API contract, plus the Orval codegen config.
+- `lib/api-client-react/` — Orval-generated typed React Query hooks (what the frontend uses).
+- `lib/api-zod/` — generated Zod schemas used by the server for request/response validation.
+
+Excluded on purpose: `node_modules`, `dist`, and `artifacts/api-server/data/` (holds the registered Entity Secret — never copy secrets between projects; a new one is generated/registered at setup).
+
+## Integration steps (for the Nexor agent)
+
+1. **Backend**: mount the api-server routes into Nexor's backend (or run it as its own service). All endpoints are under `/api/...`. Dependencies: `express@5`, `@circle-fin/developer-controlled-wallets`, `zod` (v4). The OpenAPI spec in `lib/api-spec/openapi.yaml` documents every endpoint.
+2. **Secrets**: request `CIRCLE_API_KEY` as a Replit secret in the Nexor project. The key prefix decides the environment (`TEST_` = sandbox, `LIVE_` = production). Optional: `ENTITY_SECRET` env var; otherwise the server generates one at setup, registers it with Circle, and persists it to a gitignored file (`data/entity-secret.key`, mode 0600). Never log or return the entity secret; keep `data/` and `/recovery/` gitignored.
+3. **Frontend as a "Nexor Plus" tab**: add a `Nexor Plus` item to Nexor's dashboard navigation that routes to the wallet app. Two options:
+   - Copy the pages/components from `artifacts/customer/src/` into Nexor's frontend and mount them under a `/nexor-plus` route prefix (adjust the wouter/router base accordingly). Needed deps: `@tanstack/react-query`, `wouter`, `qrcode.react`, `lucide-react`, shadcn/ui components (dialog, select, button, input, label, toast).
+   - Or keep it as a separate mini-app and embed/link it from the tab.
+4. **API client**: the frontend calls the backend through the generated hooks in `lib/api-client-react`. Either copy that package in, or regenerate with Orval from `lib/api-spec/openapi.yaml`. Two hard-won conventions:
+   - Every generated query hook must be passed an explicit `queryKey` using the generated helper (e.g. `getGetWalletBalancesQueryKey(id)`), and cache invalidation must use the same generated helpers — never ad-hoc string keys.
+   - Mutations take `{ data: {...} }` as their argument.
+   - The client uses relative `/api/...` URLs; if the tab is served under a path prefix, make sure requests still resolve to the backend (set a base URL if needed).
+5. **Setup flow on first run**: with `CIRCLE_API_KEY` set, hit the entity-secret registration endpoint (or use the setup UI from the admin app if you also copy it) once, then wallets can be created and the dashboard will populate.
+6. **Validation**: typecheck, then verify against Circle sandbox (ETH-SEPOLIA) — list wallets, view balances, open the Receive QR, and run a small transfer with fee estimation.
+
+## Key behaviors to preserve
+
+- Withdraw flow: client-side guards block submit when the amount is empty, non-numeric, ≤ 0, or exceeds the selected token balance; assets with a null token id or zero balance are filtered out of the asset selector.
+- After a transfer, invalidate balances AND transactions for both source and (if it's an own wallet) destination wallets using the generated query keys.
+- Token USD prices come from `GET /api/prices/{symbol}`; the server normalizes chain-suffixed symbols (`ETH-SEPOLIA` → `ETH`).
